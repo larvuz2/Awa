@@ -13,11 +13,11 @@
 export * from './contract.ts';
 export { Engine, type EngineOptions } from './engine.ts';
 export { MemoryStore, type MemoryStoreOptions } from './memory-store.ts';
-export { ScriptedRuntime, type ScriptedRuntimeOptions } from './scripted-runtime.ts';
+export { ScriptedRuntime, routeIntent, type Intent, type ScriptedRuntimeOptions } from './scripted-runtime.ts';
 export { TOOLS, findTool, verifiedPnl, edgeCents } from './tools.ts';
-export { seedHistory } from './seed.ts';
-export { EngineError, parsePolicyPatch, policyPatchSchema } from './ops.ts';
-export { tickMarket, CYCLE, SETTLE_CHANCE, type TickResult } from './market.ts';
+export { seedHistory, type SeedOptions } from './seed.ts';
+export { EngineError, parsePolicyPatch, policyPatchSchema, type OpsEnv } from './ops.ts';
+export { tickMarket, settlementCents, CYCLE, SETTLE_CHANCE, type MarketOptions, type TickResult } from './market.ts';
 export { OPPORTUNITIES, opportunityByName, type Opportunity } from './opportunities.ts';
 export { screenshotArt, reportArt, chartArt, svgDataUri, type ScreenshotArt, type ScreenshotVariant, type ReportArt, type ChartArt } from './art.ts';
 export { createRng, hashSeed, type Rng } from './rng.ts';

@@ -168,10 +168,11 @@ export function Earnings() {
 
   const points = useMemo(() => {
     const ms = RANGES.find((r) => r.id === range)?.ms ?? Infinity;
-    if (!Number.isFinite(ms)) return snapshot.equity;
+    const sorted = [...snapshot.equity].sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
+    if (!Number.isFinite(ms)) return sorted;
     const start = now - ms;
-    const inside = snapshot.equity.filter((p) => Date.parse(p.at) >= start);
-    const before = [...snapshot.equity].reverse().find((p) => Date.parse(p.at) < start);
+    const inside = sorted.filter((p) => Date.parse(p.at) >= start);
+    const before = [...sorted].reverse().find((p) => Date.parse(p.at) < start);
     return before ? [{ at: new Date(start).toISOString(), totalCents: before.totalCents }, ...inside] : inside;
   }, [snapshot.equity, range, now]);
 
@@ -203,7 +204,7 @@ export function Earnings() {
           <Chip tone={t.mode === 'paper' ? 'violet' : 'gain'}>{t.mode === 'paper' ? 'Paper money' : 'Live'}</Chip>
         </div>
         <div className="relative mt-1 flex items-end gap-3">
-          <p key={income?.id ?? 'total'} className={`text-[44px] leading-[1.05] font-semibold tracking-tight text-mist ${income ? 'awa-flash-gain' : ''}`}>
+          <p key={income ? `total-${income.id}` : 'total'} className={`text-[44px] leading-[1.05] font-semibold tracking-tight text-mist ${income ? 'awa-flash-gain' : ''}`}>
             <Money cents={t.totalCents} tone="none" proportional />
           </p>
           {income ? (

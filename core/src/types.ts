@@ -140,6 +140,11 @@ export interface Strategy {
   realizedExpensesCents: Cents;
   /** Settlements the paper market or a connector has confirmed, the evidence behind its numbers. */
   trials?: number;
+  /**
+   * The capital `expectedReturnCents` and `maxLossCents` are stated for: its first allocation.
+   * Results scale with `allocatedCents / baseCents`, so adding to a strategy adds to its stakes.
+   */
+  baseCents?: Cents;
   createdAt: Iso;
   updatedAt: Iso;
 }

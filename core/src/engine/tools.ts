@@ -477,7 +477,8 @@ const saveToLibrary = defineTool({
 
 const scheduleTask = defineTool({
   name: 'schedule_task',
-  description: 'Ask to be woken later for a task (check a position, follow up a listing). Recorded as a research decision with its time; the scheduler wakes the agent then.',
+  description:
+    'Ask to be woken later for a task (check a position, follow up a listing). Recorded as a research decision with its time; the scheduler wakes the agent then. A pending task with the same title is moved rather than duplicated.',
   input: z.object({
     title: z.string().min(3).max(120),
     inMinutes: z.number().int().min(5).max(43_200),
@@ -488,6 +489,14 @@ const scheduleTask = defineTool({
   async run(engine, userId, input, ctx) {
     const env = envOf(engine, userId, ctx);
     const at = new Date(ctx.now().getTime() + input.inMinutes * 60_000).toISOString();
+    const same = engine
+      .snapshot(userId)
+      .decisions.find((x) => x.kind === 'research' && x.status === 'approved' && x.scheduledFor && x.title === input.title);
+    if (same) {
+      const moved = { ...same, rationale: input.rationale, scheduledFor: at };
+      emit(env, { type: 'decision.updated', messageId: ctx.messageId, decision: moved });
+      return { text: `Rescheduled to ${at}. Decision ${same.id}.`, summary: `moved to ${at.slice(11, 16)} UTC`, data: { decision: moved, scheduledFor: at } };
+    }
     const d = proposeDecision(env, {
       kind: 'research',
       title: input.title,

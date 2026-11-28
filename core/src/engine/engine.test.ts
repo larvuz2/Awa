@@ -22,7 +22,10 @@ import { ScriptedRuntime } from './scripted-runtime.ts';
 /** A runtime that runs a test's function as its mind. */
 class FnRuntime implements AgentRuntime {
   readonly name = 'fn';
-  constructor(private readonly fn: (ctx: TurnContext, turn: Turn) => Promise<void>) {}
+  private readonly fn: (ctx: TurnContext, turn: Turn) => Promise<void>;
+  constructor(fn: (ctx: TurnContext, turn: Turn) => Promise<void>) {
+    this.fn = fn;
+  }
   async run(turn: Turn, ctx: TurnContext): Promise<{ costCents: number }> {
     await this.fn(ctx, turn);
     return { costCents: 3 };
@@ -133,8 +136,8 @@ describe('a new workspace', () => {
     expect(s.seq).toBe(before.seq);
     expect(s.agentState).toBe('idle');
     expect(s.messages.at(-1)).toMatchObject({ done: true, tools: [{ status: 'error' }] });
-    await again.engine.tick('u');
-    expect(again.engine.snapshot('u').seq).toBeGreaterThan(before.seq ?? 0);
+    await again.engine.setConnector('u', 'gumroad', true);
+    expect(again.engine.snapshot('u').seq).toBe((before.seq ?? 0) + 1);
   });
 });
 
@@ -439,7 +442,7 @@ describe('the paper market', () => {
     await engine.workspace('u');
     const id = await withStrategy(engine, 'u');
     await propose(engine, 'u', id, 4_000);
-    for (let i = 0; i < 60; i++) {
+    for (let i = 0; i < 200; i++) {
       advance(60_000);
       await engine.tick('u');
     }
@@ -451,7 +454,7 @@ describe('the paper market', () => {
     expect(st?.trials).toBe(settled.length);
     expect((st?.realizedRevenueCents ?? 0) - (st?.realizedExpensesCents ?? 0)).toBe(settled.reduce((a, e) => a + e.amountCents, 0));
     expect(s.equity.length).toBeGreaterThan(5);
-    expectReconciled(s, new Date(T0 + 60 * 60_000));
+    expectReconciled(s, new Date(T0 + 200 * 60_000));
   });
 
   test('a tick with nothing deployed writes no money', async () => {
@@ -470,7 +473,7 @@ describe('the paper market', () => {
     await engine.subscribe('u', (e) => {
       if (e.type === 'agent.state') states.push(e.state);
     });
-    for (let i = 0; i < 10; i++) {
+    for (let i = 0; i < 60; i++) {
       advance(60_000);
       await engine.tick('u');
     }

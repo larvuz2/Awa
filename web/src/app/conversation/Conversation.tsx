@@ -13,8 +13,10 @@
  * from the anchors `useWorkspace` records as events arrive ({@link segmentsOf}); a message written
  * before the page opened has none and reads tools first, then specialists, then text, then the
  * decisions it proposed. While the agent works and nothing is streaming, a row plays the motion of
- * its state. The list follows new content down unless the reader has scrolled up, in which case
- * a "Jump to latest" pill offers the way back.
+ * its state; a message sent while the agent is busy says it is queued. The list follows new
+ * content down unless the reader has scrolled up by hand (a wheel, a touch, a key, or the
+ * scrollbar), in which case a "Jump to latest" pill offers the way back; a scroll the layout
+ * causes on its own, such as a tool run folding up, never unsticks it.
  * @module
  */
 import type { Message, ToolCall } from '@awa/core';
@@ -169,7 +171,10 @@ export function Conversation() {
   const visible = messages.slice(Math.max(0, messages.length - shown));
   const lastMessage = messages[messages.length - 1];
   const busy = snapshot.agentState !== 'idle' && snapshot.agentState !== 'income';
-  const pendingTurn = busy && (!lastMessage || lastMessage.role === 'user' || lastMessage.done);
+  const writing = messages.some((m) => m.role === 'agent' && !m.done);
+  const waiting = lastMessage?.role === 'user' && !snapshot.paused;
+  const pendingTurn = busy && !writing && (!lastMessage || lastMessage.role === 'user' || lastMessage.done);
+  const queued = waiting && writing;
 
   const toBottom = useCallback((smooth = false) => {
     const el = scroller.current;
@@ -193,17 +198,38 @@ export function Conversation() {
     return () => ro.disconnect();
   }, [toBottom]);
 
+  /** When the reader last scrolled by hand; only such a scroll may unstick the list. */
+  const intent = useRef(0);
+  const markIntent = () => {
+    intent.current = Date.now();
+  };
   const onScroll = () => {
     const el = scroller.current;
     if (!el) return;
     const near = el.scrollHeight - el.scrollTop - el.clientHeight < 72;
-    stick.current = near;
-    setAtBottom(near);
+    if (near) {
+      stick.current = true;
+      setAtBottom(true);
+    } else if (Date.now() - intent.current < 600) {
+      stick.current = false;
+      setAtBottom(false);
+    } else if (stick.current) {
+      toBottom();
+    }
   };
 
   return (
     <div className="relative flex h-full min-h-0 flex-col">
-      <div ref={scroller} onScroll={onScroll} className="awa-scroll min-h-0 flex-1 overflow-y-auto" aria-label="Conversation">
+      <div
+        ref={scroller}
+        onScroll={onScroll}
+        onWheel={markIntent}
+        onTouchMove={markIntent}
+        onPointerDown={markIntent}
+        onKeyDown={markIntent}
+        className="awa-scroll min-h-0 flex-1 overflow-y-auto [overflow-anchor:none]"
+        aria-label="Conversation"
+      >
         <div ref={content} className="mx-auto w-full max-w-[780px] space-y-7 px-4 pt-6 pb-8 sm:px-6">
           {messages.length > shown ? (
             <div className="flex justify-center">
@@ -228,6 +254,12 @@ export function Conversation() {
             );
           })}
           {pendingTurn ? <Thinking /> : null}
+          {queued ? (
+            <p className="awa-arrive -mt-4 flex items-center gap-2 text-[12px] text-mist/40" role="status">
+              <span className="size-1.5 rounded-full bg-amber/70" aria-hidden />
+              Queued. Your agent answers as soon as it finishes the task above.
+            </p>
+          ) : null}
         </div>
       </div>
       {!atBottom ? (

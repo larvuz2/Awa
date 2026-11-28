@@ -18,8 +18,9 @@
  * strategies have an edge, with losses where the dice fell that way.
  *
  * It only seeds a workspace with no history of its own: calling it again, or for a user who has
- * done anything, returns the snapshot unchanged. Call it before the first {@link Engine.workspace}
- * for the user, so even the paper grant is dated at the start of the replay.
+ * done anything, returns the snapshot unchanged. A workspace that was opened but never touched is
+ * rebuilt at the start of the replay ({@link Engine.restart}), so even the paper grant and the
+ * welcome are dated before the history that follows them.
  * @module
  */
 import { deriveTreasury, formatUsd } from '../treasury.ts';
@@ -78,6 +79,7 @@ export async function seedHistory(engine: Engine, userId: string, days = 7, opts
     engine.setTime(at(0, 7));
     const first = await engine.workspace(userId, opts.profile);
     if (hasHistory(first)) return first;
+    if ((first.seq ?? 0) === 0) await engine.restart(userId);
 
     for (let d = 0; d < span; d++) {
       engine.setTime(at(d, 8));

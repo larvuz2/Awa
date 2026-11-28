@@ -16,9 +16,12 @@
  * mostly small wins, some losses, the honest shape of the agent's numbers. The engine is the only
  * writer, so these entries are `verified`; nothing the agent says reaches the ledger.
  *
- * At the end of a cycle the market reconciles: a strategy whose realized losses passed its
- * `maxLossCents` is retired by its stop-loss, one that has run its course may retire with its
- * capital released, and a profitable one sometimes takes profit by releasing part of its stake.
+ * Settlements scale with the capital a strategy holds against the base stake its figures are
+ * stated for (`allocatedCents / baseCents`), so compounding into a strategy raises its stakes and
+ * a partial release lowers them. A strategy whose realized losses reach its worst case, scaled the
+ * same way, is retired by its stop-loss on the settlement that crosses it. At the end of each cycle the market reconciles the rest: one that
+ * has run its course may retire with its capital released, and a profitable one sometimes takes
+ * profit by releasing part of its stake.
  * When the day's losses reach the policy's daily limit, every active strategy pauses with its
  * capital released, which is what the risk policy promises the user.
  * @module
@@ -29,10 +32,10 @@ import type { Rng } from './rng.ts';
 import { formatUsd } from '../treasury.ts';
 
 /** The chance an active strategy settles on a tick. */
-export const SETTLE_CHANCE = 0.35;
+export const SETTLE_CHANCE = 0.1;
 
 /** Settlements in a strategy's cycle. */
-export const CYCLE = 16;
+export const CYCLE = 24;
 
 /**
  * The market's pace. A replay of past days ({@link seedHistory}) settles in fewer, larger steps
@@ -96,14 +99,15 @@ function line(rng: Rng, st: Strategy, win: boolean): string {
 }
 
 /**
- * The amount of one settlement.
+ * The amount of one settlement, scaled by how much of its base stake the strategy holds now.
  *
  * @returns Signed cents, never zero: at least one cent either way.
  */
 export function settlementCents(rng: Rng, st: Strategy, cycle: number = CYCLE): number {
   const win = rng.chance(st.probabilityOfSuccess);
   const noise = 0.35 + rng.next() * 1.3;
-  const base = (win ? st.expectedReturnCents : st.maxLossCents) / cycle;
+  const size = st.baseCents ? st.allocatedCents / st.baseCents : 1;
+  const base = ((win ? st.expectedReturnCents : st.maxLossCents) * size) / cycle;
   const cents = Math.max(1, Math.round(base * noise));
   return win ? cents : -cents;
 }
@@ -145,12 +149,14 @@ export function tickMarket(env: OpsEnv, rng: Rng, opts: MarketOptions = {}): Tic
       realizedRevenueCents: st0.realizedRevenueCents + (win ? amount : 0),
       realizedExpensesCents: st0.realizedExpensesCents + (win ? 0 : -amount),
     });
-    if (trials % cycle !== 0) continue;
     const net = st.realizedRevenueCents - st.realizedExpensesCents;
-    if (-net >= st.maxLossCents) {
+    if (-net >= Math.round(st.maxLossCents * (st.baseCents ? Math.max(1, st.allocatedCents / st.baseCents) : 1))) {
       releaseStrategy(env, st, 'retired', `Stop-loss: released ${st.name} after ${formatUsd(net)}`);
       result.retired.push(st.id);
-    } else if (trials >= cycle * 3 && rng.chance(0.3)) {
+      continue;
+    }
+    if (trials % cycle !== 0) continue;
+    if (trials >= cycle * 3 && rng.chance(0.3)) {
       releaseStrategy(env, st, 'retired', `Cycle complete: released ${st.name}`);
       result.retired.push(st.id);
     } else if (net > 0 && rng.chance(0.35)) {

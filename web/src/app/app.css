@@ -47,11 +47,13 @@ body {
   display: none;
 }
 
-/* Keyboard focus: an amber ring that only keyboard users see. */
-:where(button, a, input, textarea, select, [tabindex]):focus-visible {
-  outline: 2px solid #ff8a00;
-  outline-offset: 2px;
-  border-radius: 8px;
+/* Keyboard focus: an amber ring that only keyboard users see, in the base layer so a field that
+   draws its own focus (the composer) can turn it off with a utility. */
+@layer base {
+  :where(button, a, input, textarea, select, [tabindex]):focus-visible {
+    outline: 2px solid #ff8a00;
+    outline-offset: 2px;
+  }
 }
 
 /* A panel tab that just received something: a warm glow that fades. */

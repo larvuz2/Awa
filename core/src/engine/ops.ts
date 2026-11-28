@@ -361,7 +361,7 @@ export function executeDecision(
       decisionId: decision.id,
       verified: true,
     });
-    putStrategy(env, { ...st, status: 'active', allocatedCents: st.allocatedCents + amount });
+    putStrategy(env, { ...st, status: 'active', allocatedCents: st.allocatedCents + amount, baseCents: st.baseCents ?? amount });
     return finish({ status: 'executed', checks: verdict.checks });
   }
 

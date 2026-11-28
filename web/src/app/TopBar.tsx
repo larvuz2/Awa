@@ -169,15 +169,21 @@ export function TopBar({ onShowPanel }: TopBarProps) {
         </div>
         <span
           className={`hidden items-center rounded-full px-2 py-1 text-[12px] font-semibold tabular ring-1 ring-inset sm:inline-flex ${
-            t.todayPnlCents >= 0 ? 'bg-gain/10 text-gain ring-gain/25' : 'bg-sunset/10 text-sunset ring-sunset/25'
+            t.todayPnlCents > 0 ? 'bg-gain/10 text-gain ring-gain/25' : t.todayPnlCents < 0 ? 'bg-sunset/10 text-sunset ring-sunset/25' : 'bg-white/5 text-mist/60 ring-line'
           }`}
           title="Today's result"
         >
           <Money cents={t.todayPnlCents} sign tone="none" />
           <span className="ml-1 font-normal opacity-70">today</span>
         </span>
-        <span className="text-[12px] font-semibold text-mist tabular md:hidden">
-          <Money cents={t.totalCents} tone="none" compact />
+        <span className="flex flex-col items-end leading-tight md:hidden">
+          <span key={flash} className={`text-[13px] font-semibold text-mist tabular ${flash ? 'awa-flash-gain' : ''}`}>
+            <Money cents={t.totalCents} tone="none" compact />
+          </span>
+          <span className="text-[10px] font-medium sm:hidden">
+            <Money cents={t.todayPnlCents} sign />
+            <span className="text-mist/40"> today</span>
+          </span>
         </span>
         <button
           type="button"

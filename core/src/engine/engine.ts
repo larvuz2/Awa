@@ -99,6 +99,8 @@ interface UserState {
   flashTimer?: ReturnType<typeof setTimeout>;
   /** The state to return to when the income flash ends. */
   beforeFlash: AgentState;
+  /** The month (`YYYY-MM`) the user was last told the compute budget ran out. */
+  budgetNotice?: string;
 }
 
 /** Events a runtime may publish through {@link TurnContext.emit}. */
@@ -426,6 +428,27 @@ export class Engine implements EngineApi, EngineTools {
     return this.enqueue(st, reason, prompt, runtime);
   }
 
+  /**
+   * Recreates a workspace that no event has touched yet, as of the engine's current time.
+   *
+   * {@link seedHistory} uses it when the demo opened the workspace before seeding it: a fresh
+   * workspace has `seq` 0, so nobody has streamed it, and rebuilding it with the clock pinned to
+   * the start of the replay dates the paper grant and the welcome there instead of after the
+   * history that follows. The profile's name and email are kept.
+   *
+   * @returns The new snapshot.
+   * @throws {EngineError} `conflict` once any event has been applied.
+   */
+  async restart(userId: string): Promise<WorkspaceSnapshot> {
+    const st = await this.load(userId);
+    if (st.seq !== 0) throw new EngineError('conflict', 'Only an untouched workspace can be restarted');
+    const { name, email } = st.snap.profile;
+    const snap = this.fresh(userId, { name, email });
+    await this.store.create(snap);
+    st.snap = snap;
+    return snap;
+  }
+
   /** Resolves once the user's queued turns and store writes are all done. */
   async idle(userId: string): Promise<void> {
     const st = await this.load(userId);
@@ -638,7 +661,11 @@ export class Engine implements EngineApi, EngineTools {
       await st.resumed?.promise;
     }
     if (reason !== 'message' && this.enforceComputeBudget && this.overBudget(st)) {
-      this.emit(userId, { type: 'error', message: `Skipped a ${reason} wake-up: this month's compute budget is used up.` });
+      const month = this.now().toISOString().slice(0, 7);
+      if (st.budgetNotice !== month) {
+        st.budgetNotice = month;
+        this.emit(userId, { type: 'error', message: `This month's compute budget is used up, so scheduled wake-ups are paused until it renews.` });
+      }
       return '';
     }
     const runId = this.id('run');

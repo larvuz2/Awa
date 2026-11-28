@@ -47,6 +47,16 @@ test('a seeded week is lived-in, verified, reconciled, and dated in the past', a
   expect(s.agentState).toBe('idle');
 });
 
+test('a workspace opened before seeding keeps its profile and is dated at the start of the replay', async () => {
+  const engine = make();
+  await engine.workspace('demo', { name: 'Alex', email: 'demo@example.com' });
+  const s = await seedHistory(engine, 'demo', 7);
+  expect(s.profile).toMatchObject({ name: 'Alex', email: 'demo@example.com' });
+  expect(Date.parse(s.messages[0].at)).toBeLessThan(NOW.getTime() - 6 * 24 * 3_600_000);
+  const times = s.equity.map((p) => Date.parse(p.at));
+  expect(times).toEqual([...times].sort((a, b) => a - b));
+});
+
 test('seeding is a no-op for a workspace that already has history', async () => {
   const engine = make();
   const a = await seedHistory(engine, 'demo', 3);

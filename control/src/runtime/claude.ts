@@ -23,8 +23,9 @@
  *   (`settingSources: []`), and MCP servers come only from here (`strictMcpConfig`). The
  *   `PreToolUse` hook refuses a `Read` outside the agent folder (the path made canonical first) and a
  *   `WebFetch` of an address that is not a public web address, since the fetch runs on this machine
- *   (a metadata service or a private neighbor must not be reachable by a page that names it). Any
- *   other tool that reaches the permission callback is denied.
+ *   (a metadata service or a private neighbor must not be reachable by a page that names it). No
+ *   tool is pre-allowed by name: every call reaches the permission callback, which allows these
+ *   four and AWA's tools and denies anything else.
  * - **The specialists** of `agent/specialists/*.md` as the SDK's `agents`, each with only the tools
  *   its file names (see `specialists.ts`).
  * - **A clean child environment.** The SDK replaces the child's environment with `env` when given
@@ -165,7 +166,8 @@ export class ClaudeAgentRuntime implements AgentRuntime {
     } catch (error) {
       if (ctx.signal.aborted) throw error;
       if (session && !mapper.progressed && mentionsSession(messageOf(error))) return { mapper, retryFresh: true };
-      throw error;
+      // The SDK throws once more after yielding an error result; the result already said what happened.
+      if (!mapper.outcome) throw error;
     } finally {
       ctx.signal.removeEventListener('abort', onAbort);
     }
@@ -221,6 +223,7 @@ export class ClaudeAgentRuntime implements AgentRuntime {
       return {};
     };
 
+    // Every call is decided here rather than pre-allowed by name, so this is the one gate.
     const allowed = new Set<string>([...BUILT_INS, ...this.awaNames]);
     const canUseTool: CanUseTool = async (name, input) =>
       allowed.has(name) ? { behavior: 'allow', updatedInput: input } : { behavior: 'deny', message: `${name} is not something this agent can do.` };
@@ -232,7 +235,6 @@ export class ClaudeAgentRuntime implements AgentRuntime {
       thinking: { type: 'adaptive' },
       systemPrompt: { type: 'custom', prompt: definitions.system, snapshot: false },
       tools: [...BUILT_INS],
-      allowedTools: [...allowed],
       disallowedTools: DISALLOWED,
       mcpServers: { [SERVER]: server },
       strictMcpConfig: true,

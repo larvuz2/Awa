@@ -17,7 +17,23 @@
  * @module
  */
 import { formatUsd, parseUsd, type Connector, type ConnectorCategory, type RiskPolicy } from '@awa/core';
-import { Briefcase, ChartCandlestick, CreditCard, Database, Plug, ShieldCheck, Store, Wallet, type LucideIcon } from 'lucide-react';
+import {
+  Briefcase,
+  ChartCandlestick,
+  ChartLine,
+  CodeXml,
+  CreditCard,
+  Database,
+  Globe,
+  Landmark,
+  Plug,
+  ShieldCheck,
+  ShoppingBag,
+  Store,
+  Target,
+  Wallet,
+  type LucideIcon,
+} from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { percent } from '../../lib/format.ts';
 import { useApp } from '../state.tsx';
@@ -34,6 +50,22 @@ const CATEGORY: Record<ConnectorCategory, { label: string; icon: LucideIcon }> =
   wallet: { label: 'Wallet', icon: Wallet },
 };
 
+/** A connector's own icon, where the catalog's id is one the app knows; otherwise its family's. */
+const ICON: Record<string, LucideIcon> = {
+  stripe: CreditCard,
+  bank: Landmark,
+  wallet: Wallet,
+  exchange: ChartCandlestick,
+  brokerage: ChartLine,
+  prediction: Target,
+  shopify: Store,
+  gumroad: ShoppingBag,
+  upwork: Briefcase,
+  github: CodeXml,
+  'market-data': Database,
+  web: Globe,
+};
+
 const ORDER: ConnectorCategory[] = ['payments', 'markets', 'commerce', 'work', 'data', 'wallet'];
 
 /**
@@ -46,7 +78,7 @@ function ConnectorRow({ connector: c }: { connector: Connector }) {
   const toast = useToast();
   const [busy, setBusy] = useState(false);
   const on = c.status === 'connected';
-  const Icon = CATEGORY[c.category]?.icon ?? Plug;
+  const Icon = ICON[c.id] ?? CATEGORY[c.category]?.icon ?? Plug;
 
   const toggle = async (next: boolean) => {
     setBusy(true);

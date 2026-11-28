@@ -84,6 +84,7 @@ export function routeIntent(text: string): Intent {
 const usd = (c: number): string => formatUsd(c);
 const signed = (c: number): string => formatUsd(c, { sign: true });
 const pct = (x: number): string => `${Math.round(x * 100)}%`;
+const settlements = (n: number): string => `${n} settlement${n === 1 ? '' : 's'}`;
 
 function abortError(): Error {
   const err = new Error('The turn was aborted');
@@ -172,13 +173,17 @@ class Performance {
   private subagents = 0;
   private chars = 0;
   private wrote = false;
+  private readonly turn: Turn;
+  private readonly ctx: TurnContext;
+  private readonly rng: Rng;
+  private readonly speed: number;
 
-  constructor(
-    private readonly turn: Turn,
-    private readonly ctx: TurnContext,
-    private readonly rng: Rng,
-    private readonly speed: number,
-  ) {}
+  constructor(turn: Turn, ctx: TurnContext, rng: Rng, speed: number) {
+    this.turn = turn;
+    this.ctx = ctx;
+    this.rng = rng;
+    this.speed = speed;
+  }
 
   /** The turn's compute, 2 to 12 cents: a base, each tool and subagent, and the text written. */
   cost(): number {
@@ -188,6 +193,10 @@ class Performance {
 
   snap(): WorkspaceSnapshot {
     return this.ctx.snapshot();
+  }
+
+  now(): Date {
+    return this.ctx.now();
   }
 
   async pause(lo: number, hi: number): Promise<void> {
@@ -324,7 +333,7 @@ export class ScriptedRuntime implements AgentRuntime {
       .map((x) => ({ x, net: x.realizedRevenueCents - x.realizedExpensesCents }))
       .sort((a, b) => b.net - a.net);
     if (ranked.length > 0) {
-      const lines = ranked.slice(0, 4).map(({ x, net }) => `- ${x.name}: ${signed(net)} over ${x.trials ?? 0} settlements${x.status === 'active' ? '' : ` (${x.status})`}`);
+      const lines = ranked.slice(0, 4).map(({ x, net }) => `- ${x.name}: ${signed(net)} over ${settlements(x.trials ?? 0)}${x.status === 'active' ? '' : ` (${x.status})`}`);
       await p.say(`By strategy:\n${lines.join('\n')}`);
     }
     const claims = s.library.filter((l) => l.tags.includes('unverified')).length;
@@ -345,7 +354,7 @@ export class ScriptedRuntime implements AgentRuntime {
     }
     if (active.length > 0) {
       const lines = active.map(
-        (x) => `- **${x.name}**: ${usd(x.allocatedCents)} deployed, ${signed(x.realizedRevenueCents - x.realizedExpensesCents)} realized over ${x.trials ?? 0} settlements`,
+        (x) => `- **${x.name}**: ${usd(x.allocatedCents)} deployed, ${x.trials ? `${signed(x.realizedRevenueCents - x.realizedExpensesCents)} realized over ${settlements(x.trials)}` : 'no settlements yet'}`,
       );
       await p.say(`Running ${active.length} strateg${active.length === 1 ? 'y' : 'ies'} with ${usd(s.treasury.deployedCents)} deployed:\n${lines.join('\n')}`);
     }
@@ -358,8 +367,9 @@ export class ScriptedRuntime implements AgentRuntime {
     if (pending.length > 0) {
       await p.say(`Waiting on you: ${pending.map((d) => `“${d.title}”`).join(', ')}. Approve or reject in Decisions; nothing moves until you do.`);
     }
+    const nowIso = p.now().toISOString();
     const next = s.decisions
-      .filter((d) => d.kind === 'research' && d.status === 'approved' && d.scheduledFor)
+      .filter((d) => d.kind === 'research' && d.status === 'approved' && (d.scheduledFor ?? '') > nowIso)
       .map((d) => d.scheduledFor ?? '')
       .sort()[0];
     if (next) await p.say(`Next scheduled cycle: ${next.slice(0, 10)} ${next.slice(11, 16)} UTC.`);
@@ -515,7 +525,9 @@ export class ScriptedRuntime implements AgentRuntime {
       const best = settled[0];
       const worst = settled[settled.length - 1];
       await p.say(
-        `Reconciling: best is ${best.x.name} at ${signed(best.net)}${settled.length > 1 && worst.net < best.net ? `; weakest is ${worst.x.name} at ${signed(worst.net)}` : ''}.`,
+        best.net > 0
+          ? `Reconciling: best is ${best.x.name} at ${signed(best.net)}${settled.length > 1 && worst.net < best.net ? `; weakest is ${worst.x.name} at ${signed(worst.net)}` : ''}.`
+          : `Reconciling: early days, nothing is ahead yet (${settled.map((e) => `${e.x.name} ${signed(e.net)}`).join(', ')}).`,
       );
       if (worst.net < 0 && -worst.net >= worst.x.maxLossCents * 0.6 && (worst.x.trials ?? 0) >= 4) {
         await p.say(`${worst.x.name} has used most of its loss budget. I'd rather retire it than wait for the stop.`);
@@ -536,18 +548,19 @@ export class ScriptedRuntime implements AgentRuntime {
     const room = Math.min(cap, s.treasury.availableCents);
     const dailyLeft = s.policy.dailyLossLimitCents + Math.min(0, s.treasury.todayPnlCents);
     const waiting = s.decisions.filter((d) => d.status === 'awaiting_approval' && d.kind === 'allocate').length;
-    if (room < 1_000 || active.length >= 6 || dailyLeft < 500 || waiting >= 2) {
-      await p.say(
-        waiting >= 2
-          ? `With ${waiting} allocations waiting on you, I won't stack more on top. I'll look again once you've decided.`
-          : room < 1_000
-          ? `Only ${usd(s.treasury.availableCents)} is free beyond the protected reserve, so there's nothing sensible to add. Holding the book as it is.`
-          : dailyLeft < 500
-            ? `Today's losses are close to your daily limit, so I'm not opening anything new until tomorrow.`
-            : `The book is full at ${active.length} strategies; I'd rather let them settle than spread thinner.`,
-      );
+    if (dailyLeft < 500) {
+      await p.say(`Today's losses are close to your daily limit, so I'm not opening or researching anything new until tomorrow.`);
       return this.sleepUntilNext(p);
     }
+    const hold =
+      waiting >= 2
+        ? `With ${waiting} allocations waiting on you, I won't stack more on top.`
+        : room < 1_000
+          ? `Only ${usd(s.treasury.availableCents)} is free beyond the protected reserve, so nothing new fits right now.`
+          : active.length >= 6
+            ? `The book is full at ${active.length} strategies; I'd rather compound what works than spread thinner.`
+            : undefined;
+    if (hold) await p.say(`${hold} I'll still research, so the next good idea is ready when there's room.`);
 
     // Research: a scout and a risk officer in parallel.
     p.state('researching');
@@ -621,10 +634,15 @@ export class ScriptedRuntime implements AgentRuntime {
       return this.sleepUntilNext(p);
     }
 
-    // Propose, let the risk engine validate, execute.
+    // Propose, let the risk engine validate, execute; or, with the book on hold, compound or queue.
     p.state('executing');
-    const picks = go.slice(0, this.rng.chance(0.35) ? 2 : 1);
-    for (const e of picks) await this.place(p, e);
+    if (hold) {
+      const compounded = waiting < 2 && room >= 1_000 && (await this.compound(p));
+      if (!compounded) await p.say(`Queued ${go.map((e) => e.o.name).join(' and ')} for when capital frees up.`);
+    } else {
+      const picks = go.slice(0, this.rng.chance(0.35) ? 2 : 1);
+      for (const e of picks) await this.place(p, e);
+    }
 
     if (this.rng.chance(0.4) && p.snap().equity.length > 2) {
       const s2 = p.snap();
@@ -703,6 +721,41 @@ export class ScriptedRuntime implements AgentRuntime {
       const failed = d.checks.filter((c) => !c.passed);
       await p.say(`**Blocked:** ${e.o.name} failed ${failed.map((c) => `${c.name} (${c.detail})`).join('; ')}. Nothing moved.`);
     }
+  }
+
+  /**
+   * Adds to the best performer of a full book, when it has proven itself and has room under the
+   * concentration cap: compounding what works rather than opening something new.
+   *
+   * @returns Whether it proposed anything.
+   */
+  private async compound(p: Performance): Promise<boolean> {
+    const s = p.snap();
+    const cap = Math.floor(s.treasury.totalCents * s.policy.maxStrategyFraction);
+    const best = s.strategies
+      .filter((x) => x.status === 'active' && (x.trials ?? 0) >= 2 && x.realizedRevenueCents > x.realizedExpensesCents)
+      .map((x) => ({ x, yieldPerDollar: (x.realizedRevenueCents - x.realizedExpensesCents) / Math.max(1, x.allocatedCents) }))
+      .sort((a, b) => b.yieldPerDollar - a.yieldPerDollar)[0];
+    if (!best) return false;
+    const room = Math.min(cap - best.x.allocatedCents, s.treasury.availableCents);
+    const amount = Math.floor(Math.min(room, this.rng.int(15, 45) * 100) / 500) * 500;
+    if (amount < 500) return false;
+    const net = best.x.realizedRevenueCents - best.x.realizedExpensesCents;
+    await p.say(`Compounding instead: ${best.x.name} has returned ${signed(net)} on ${usd(best.x.allocatedCents)} over ${settlements(best.x.trials ?? 0)}, the best per dollar in the book.`);
+    const r = await p.call('propose_allocation', {
+      strategyId: best.x.id,
+      amountCents: amount,
+      title: `Compound: add ${usd(amount)} to ${best.x.name}`,
+      rationale: `Best realized return per dollar in the book (${signed(net)} on ${usd(best.x.allocatedCents)}). Adding stays under the ${pct(s.policy.maxStrategyFraction)} concentration cap.`,
+      maxLossCents: Math.min(amount, Math.round((best.x.maxLossCents * amount) / Math.max(1, best.x.baseCents ?? best.x.allocatedCents))),
+      expectedReturnCents: Math.round((best.x.expectedReturnCents * amount) / Math.max(1, best.x.baseCents ?? best.x.allocatedCents)),
+      confidence: best.x.probabilityOfSuccess,
+    });
+    const d = this.decisionFrom(p, r);
+    if (d?.status === 'executed') await p.say(`**Executed:** ${usd(amount)} more into ${best.x.name}, within your auto-approve limit.`);
+    else if (d?.status === 'awaiting_approval') await p.say(`**Needs your approval:** adding ${usd(amount)} to ${best.x.name}.`);
+    else if (d) await p.say(`**Blocked:** ${d.checks.filter((c) => !c.passed).map((c) => c.name).join(', ')}. Nothing moved.`);
+    return true;
   }
 
   private decisionFrom(p: Performance, r: ToolResult): Decision | undefined {

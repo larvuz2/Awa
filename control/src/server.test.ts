@@ -20,11 +20,7 @@ import type { ControlPlane } from './app.ts';
 let plane: ControlPlane | undefined;
 
 afterEach(async () => {
-  const t = Date.now();
-  await plane?.app.close();
-  process.stderr.write('appclose ' + (Date.now() - t) + '\n');
   await plane?.close();
-  process.stderr.write('close ' + (Date.now() - t) + '\n');
   plane = undefined;
 });
 

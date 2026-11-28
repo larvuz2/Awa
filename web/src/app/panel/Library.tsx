@@ -79,7 +79,7 @@ function Lightbox({ item, onClose }: { item: LibraryItem; onClose: () => void })
           </button>
         </div>
         <div className="awa-scroll min-h-0 flex-1 overflow-auto bg-surface-0">
-          <img src={item.url} alt={item.caption || item.title} className="mx-auto block h-auto max-w-full" />
+          <img src={item.url} alt={item.caption || item.title} className="mx-auto block h-auto w-full max-w-3xl" />
         </div>
         <div className="space-y-2 border-t border-line px-4 py-3">
           {item.caption ? <p className="text-[13px] leading-relaxed text-mist/70">{item.caption}</p> : null}

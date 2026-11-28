@@ -118,7 +118,7 @@ export function Composer({ onSent }: { onSent?: () => void }) {
               value={text}
               onChange={(e) => setText(e.target.value)}
               onKeyDown={onKeyDown}
-              placeholder="Ask your agent anything, or tell it what to do…"
+              placeholder="Ask your agent anything…"
               className="awa-scroll max-h-[220px] min-h-[24px] flex-1 resize-none bg-transparent py-2 text-[15px] leading-6 text-mist outline-none placeholder:text-mist/30 focus-visible:outline-none"
             />
             <button

@@ -12,10 +12,10 @@
  * played once: verified income makes the Earnings tab glow; a decision that needs approval pulses
  * the Decisions badge and, if the user has not touched the tabs for a while, brings the tab
  * forward; a new specialist pulses the Agents badge; new evidence counts up on the Library tab
- * until it is opened. The same signals drive the phone's bottom tab bar.
+ * until it is opened. The same signals drive the phone's bottom tab bar. In a panel too narrow
+ * for five names, only the open tab is named and the others show their icon.
  * @module
  */
-import type { AgentState } from '@awa/core';
 import { Bot, ChartNoAxesColumn, Images, PanelRightClose, Plug, Scale, type LucideIcon } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { PanelTab } from '../state.tsx';
@@ -172,6 +172,7 @@ export function Panel({ tab, onTab, signals, onCollapse }: PanelProps) {
               role="tab"
               aria-selected={active}
               aria-controls="awa-panel"
+              title={t.label}
               onClick={() => {
                 signals.touched();
                 onTab(t.id);
@@ -181,7 +182,7 @@ export function Panel({ tab, onTab, signals, onCollapse }: PanelProps) {
               } ${signals.glow[t.id] && !active ? 'awa-glow' : ''}`}
             >
               <Icon className="size-3.5 shrink-0" aria-hidden />
-              <span className="truncate">{t.label}</span>
+              <span className={active ? 'truncate' : 'sr-only @min-[540px]:not-sr-only @min-[540px]:truncate'}>{t.label}</span>
               <span key={signals.pulse[t.id] ?? 0}>
                 <Badge count={signals.badges[t.id]} pulse={Boolean(signals.pulse[t.id])} tone={BADGE_TONE[t.id]} />
               </span>
@@ -199,7 +200,3 @@ export function Panel({ tab, onTab, signals, onCollapse }: PanelProps) {
   );
 }
 
-/** Whether the agent is doing something worth a shimmer. */
-export function isBusy(state: AgentState): boolean {
-  return state !== 'idle';
-}
