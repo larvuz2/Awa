@@ -42,11 +42,18 @@ records. Real money waits for your approval, and only results a source of record
 
 ## Quick start
 
+[![Deploy to Netlify](https://www.netlify.com/img/deploy/button.svg)](https://app.netlify.com/start/deploy?repository=https://github.com/larvuz2/Awa)
+
+The button deploys the site as it is: the landing page and the app's in-browser demo, with no keys. [Deploying
+AWA](docs/deploy.md) adds the database, the control plane, and billing.
+
+To run it on your own machine:
+
 You need Node.js 22.18 or later and npm 11.
 
 ```bash
 git clone https://github.com/larvuz2/Awa.git
-cd awa
+cd Awa
 npx -y npm@11 install
 npm run dev
 ```

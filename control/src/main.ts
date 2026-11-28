@@ -8,7 +8,8 @@
  * Starts the control plane: reads `.env` when there is one (development), the configuration from
  * the environment, builds every part, says in one line what it came up as, listens on `PORT`, and
  * starts the minute timer. On `SIGTERM` (Cloud Run's stop) or `SIGINT` it stops taking requests,
- * writes what the store buffered, and exits.
+ * writes what the store buffered, and exits. In production it refuses to start without Supabase,
+ * since every visitor would then share the one local user's workspace.
  * @module
  */
 import { existsSync } from 'node:fs';
@@ -36,7 +37,14 @@ const { mode } = plane;
 logger.info(
   `awa control plane: runtime ${mode.runtime}${mode.runtime === 'claude-agent-sdk' ? ` (${config.agent.model})` : ''}, store ${mode.store}, auth ${mode.auth}, billing ${mode.billing}, scheduler ${config.scheduler.inProcess ? 'in-process' : 'external'}${config.cronSecret ? ' + cron route' : ''}`,
 );
-if (mode.auth === 'local') logger.warn('auth: SUPABASE_URL and SUPABASE_SECRET_KEY are not set, so every request is the one local user "local" (development mode)');
+if (mode.auth === 'local') {
+  // A production deploy without Supabase would hand every visitor the same workspace.
+  if (process.env.NODE_ENV === 'production' && process.env.AWA_ALLOW_LOCAL !== '1') {
+    logger.error('auth: refusing to start in production without SUPABASE_URL and SUPABASE_SECRET_KEY (set AWA_ALLOW_LOCAL=1 to run as one shared local user anyway)');
+    process.exit(1);
+  }
+  logger.warn('auth: SUPABASE_URL and SUPABASE_SECRET_KEY are not set, so every request is the one local user "local" (development mode)');
+}
 if (mode.runtime === 'scripted') logger.warn('runtime: ANTHROPIC_API_KEY is not set, so the agent is the scripted runtime');
 
 await plane.app.listen({ port: config.port, host: config.host });

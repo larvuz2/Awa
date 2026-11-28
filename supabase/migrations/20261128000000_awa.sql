@@ -79,7 +79,7 @@ create index ledger_entries_user_at on public.ledger_entries (user_id, at desc);
 
 -- Refuses any change to a ledger entry once written. A correction is a new entry.
 create function public.awa_refuse_ledger_change() returns trigger
-language plpgsql as $$
+language plpgsql set search_path = '' as $$
 begin
   raise exception 'the ledger is append-only: % on ledger_entries is not allowed', tg_op
     using errcode = 'insufficient_privilege';

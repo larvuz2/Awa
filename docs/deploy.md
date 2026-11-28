@@ -163,9 +163,26 @@ a request without it is refused, and with no `AWA_CRON_SECRET` set the route doe
 a new version, redeploy the service, and update the job with `gcloud scheduler jobs update http awa-cron
 --update-headers "x-cron-secret=..."`.
 
+### Alternative: Modal
+
+[`control/modal_app.py`](../control/modal_app.py) runs the same image on Modal as one always-on container, with the
+scheduler inside it, so it needs no Cloud Scheduler job. Create the Modal Secret `awa` (in the Modal dashboard, or with
+`modal secret create`) holding the variables of [Configuration](#configuration); it must have `SUPABASE_URL`,
+`SUPABASE_SECRET_KEY`, and `AWA_SITE_URL`. Then, from the repository root:
+
+```bash
+modal deploy control/modal_app.py
+```
+
+The deploy prints the service's address, `https://<workspace>--awa-control-control.modal.run`, which is `<api>` in
+the steps below. The server refuses to start in production without Supabase, so a missing key shows in the container's
+logs rather than as one workspace shared by every visitor.
+
 ## 3. The site on Netlify
 
-1. In Netlify, **Add new site**, **Import an existing project**, and pick this repository. The build settings come
+1. In Netlify, **Add new site**, **Import an existing project**, and pick this repository (or open
+   <https://app.netlify.com/start/deploy?repository=https://github.com/larvuz2/Awa>, which does the same in one step).
+   The build settings come
    from [`netlify.toml`](../netlify.toml): it builds from the repository root with npm 11 (`npx -y npm@11 ci && npm
    run build --workspace web`) and publishes `web/dist`. Leave the dashboard's build fields empty.
 2. Under **Site configuration**, **Environment variables**, set:
