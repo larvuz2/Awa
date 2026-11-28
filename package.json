@@ -1,0 +1,26 @@
+{
+  "name": "awa",
+  "version": "0.1.0",
+  "private": true,
+  "description": "AWA, the Autonomous Wealth Agent: an open-source economic operating system around Claude.",
+  "license": "MPL-2.0",
+  "type": "module",
+  "engines": {
+    "node": ">=22.18"
+  },
+  "workspaces": [
+    "core",
+    "control",
+    "web"
+  ],
+  "scripts": {
+    "dev": "npm run dev --workspace control & npm run dev --workspace web",
+    "dev:web": "npm run dev --workspace web",
+    "dev:control": "npm run dev --workspace control",
+    "build": "npm run build --workspaces --if-present",
+    "typecheck": "npm run typecheck --workspaces --if-present",
+    "lint": "npm run lint --workspaces --if-present",
+    "test": "npm run test --workspaces --if-present"
+  },
+  "packageManager": "npm@11.21.3"
+}

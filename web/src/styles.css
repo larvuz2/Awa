@@ -1,0 +1,68 @@
+/*
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ */
+
+/*
+ * The brand's tokens as Tailwind theme values, shared by the landing page and the app. Colors are
+ * the palette of the brand board (Midnight, Violet, Sunset, Amber, Dawn, Mist); `ink` and `surface`
+ * scales are the app's dark chrome. Söhne is the brand face; Inter is what ships.
+ */
+@import 'tailwindcss';
+@import '@fontsource-variable/inter';
+@import './motion/motion.css';
+
+@theme {
+  --font-sans: 'Söhne', 'Inter Variable', ui-sans-serif, system-ui, sans-serif;
+  --font-mono: ui-monospace, 'SF Mono', 'JetBrains Mono', Menlo, monospace;
+
+  --color-midnight: #0b0b12;
+  --color-violet: #7a00ff;
+  --color-sunset: #ff4b6e;
+  --color-amber: #ff8a00;
+  --color-dawn: #ffe5a6;
+  --color-mist: #f5f6f8;
+
+  /* Dark chrome of the app, from page to raised card. */
+  --color-surface-0: #08080d;
+  --color-surface-1: #0f0f17;
+  --color-surface-2: #16161f;
+  --color-surface-3: #1e1e2a;
+  --color-line: #262634;
+
+  /* Money: green for gains, sunset for losses. */
+  --color-gain: #2fd98b;
+  --color-loss: #ff4b6e;
+
+  --radius-card: 18px;
+}
+
+@layer base {
+  html {
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+  }
+  body {
+    font-family: var(--font-sans);
+    font-feature-settings: 'cv11', 'ss01';
+  }
+  ::selection {
+    background: color-mix(in oklab, var(--color-amber) 35%, transparent);
+  }
+}
+
+@utility awa-gradient {
+  background-image: linear-gradient(135deg, var(--color-violet) 0%, var(--color-sunset) 55%, var(--color-amber) 100%);
+}
+
+@utility awa-gradient-text {
+  background-image: linear-gradient(90deg, var(--color-violet), var(--color-sunset) 50%, var(--color-amber));
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+@utility tabular {
+  font-variant-numeric: tabular-nums;
+}

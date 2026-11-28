@@ -1,0 +1,144 @@
+/*
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ */
+
+/*
+ * The landing page's own paint: the sunrise and horizon glows, the dark sections' wave light, the
+ * hero card's float, and the FAQ disclosure. Brand tokens come from `styles.css`; anything shared
+ * with the app stays there. Every animation here stops under `prefers-reduced-motion`.
+ */
+
+html {
+  scroll-behavior: smooth;
+  scroll-padding-top: 5rem;
+}
+
+/* The sunrise of the brand board: dawn at the core, amber, then sunset fading out. */
+.lp-sunrise {
+  border-radius: 50%;
+  background: radial-gradient(
+    closest-side,
+    rgb(255 241 196 / 0.95) 0%,
+    rgb(255 229 166 / 0.9) 18%,
+    rgb(255 138 0 / 0.7) 45%,
+    rgb(255 75 110 / 0.28) 70%,
+    transparent 100%
+  );
+  filter: blur(18px);
+}
+
+/* A horizon: a violet night over a warm line of light, for dark sections and cards. */
+.lp-horizon {
+  background:
+    radial-gradient(120% 70% at 50% 108%, rgb(255 138 0 / 0.55) 0%, rgb(255 75 110 / 0.35) 28%, rgb(122 0 255 / 0.25) 52%, transparent 72%),
+    radial-gradient(80% 50% at 50% 0%, rgb(122 0 255 / 0.18), transparent 70%),
+    var(--color-midnight);
+}
+
+/* A faint horizon for the top of a dark section. */
+.lp-horizon-top {
+  background:
+    radial-gradient(70% 45% at 50% -8%, rgb(122 0 255 / 0.4), transparent 70%),
+    radial-gradient(40% 25% at 50% 0%, rgb(255 75 110 / 0.25), transparent 70%),
+    var(--color-midnight);
+}
+
+/* A soft glow behind the hero composition on white. */
+.lp-hero-wash {
+  background:
+    radial-gradient(45% 40% at 78% 42%, rgb(255 229 166 / 0.55), transparent 70%),
+    radial-gradient(35% 35% at 92% 18%, rgb(122 0 255 / 0.09), transparent 70%),
+    radial-gradient(40% 30% at 60% 75%, rgb(255 75 110 / 0.08), transparent 70%);
+}
+
+/* The dotted grid of light sections, fading toward the edges. */
+.lp-grid {
+  background-image: radial-gradient(rgb(11 11 18 / 0.09) 1px, transparent 1px);
+  background-size: 22px 22px;
+  mask-image: radial-gradient(70% 60% at 50% 40%, black, transparent 80%);
+}
+
+/* The edge of a highlighted card: the brand gradient as a 1px ring. */
+.lp-gradient-ring {
+  position: relative;
+  isolation: isolate;
+}
+.lp-gradient-ring::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  padding: 1px;
+  border-radius: inherit;
+  background: linear-gradient(140deg, var(--color-violet), var(--color-sunset) 55%, var(--color-amber));
+  -webkit-mask:
+    linear-gradient(#000 0 0) content-box,
+    linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+}
+
+/* The hero's earnings card floating over the mark. */
+@keyframes lp-float {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-8px);
+  }
+}
+.lp-float {
+  animation: lp-float 7s ease-in-out infinite;
+}
+
+/* A dot that pulses beside the word "live". */
+@keyframes lp-ping {
+  0% {
+    box-shadow: 0 0 0 0 rgb(47 217 139 / 0.6);
+  }
+  80%,
+  100% {
+    box-shadow: 0 0 0 7px rgb(47 217 139 / 0);
+  }
+}
+.lp-live-dot {
+  animation: lp-ping 1.8s ease-out infinite;
+}
+
+/* An amount that just changed flashes its color. */
+@keyframes lp-flash {
+  from {
+    background-color: rgb(47 217 139 / 0.18);
+  }
+  to {
+    background-color: transparent;
+  }
+}
+.lp-flash {
+  animation: lp-flash 1.2s ease-out both;
+}
+
+/* The FAQ: a native disclosure with a rotating chevron and no default marker. */
+.lp-faq summary {
+  list-style: none;
+}
+.lp-faq summary::-webkit-details-marker {
+  display: none;
+}
+.lp-faq[open] .lp-faq-chevron {
+  transform: rotate(180deg);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+  .lp-float,
+  .lp-live-dot,
+  .lp-flash {
+    animation: none;
+  }
+}

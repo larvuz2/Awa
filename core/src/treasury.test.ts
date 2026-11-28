@@ -1,0 +1,92 @@
+/*
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ */
+
+/**
+ * Tests of the treasury fold over every ledger kind, and of money formatting and parsing.
+ * @module
+ */
+import { describe, expect, test } from 'vitest';
+import { deriveTreasury, formatUsd, parseUsd } from './treasury.ts';
+import type { LedgerEntry, LedgerKind } from './types.ts';
+
+const NOW = new Date('2026-11-28T15:00:00Z');
+let n = 0;
+function entry(kind: LedgerKind, amountCents: number, at = '2026-11-28T10:00:00Z'): LedgerEntry {
+  n += 1;
+  return { id: `e${n}`, at, kind, amountCents, description: kind, verified: true };
+}
+
+describe('deriveTreasury', () => {
+  test('deposits and withdrawals change what the user contributed and the total', () => {
+    const t = deriveTreasury([entry('deposit', 100_000), entry('withdrawal', -20_000)], { protectedFraction: 0 }, 'paper', NOW);
+    expect(t.contributedCents).toBe(80_000);
+    expect(t.totalCents).toBe(80_000);
+    expect(t.netPnlCents).toBe(0);
+  });
+
+  test('an allocation moves cash to deployed and a release moves it back, leaving the total alone', () => {
+    const t = deriveTreasury([entry('deposit', 100_000), entry('allocation', 30_000), entry('release', 10_000)], { protectedFraction: 0 }, 'paper', NOW);
+    expect(t.deployedCents).toBe(20_000);
+    expect(t.totalCents).toBe(100_000);
+    expect(t.availableCents).toBe(80_000);
+  });
+
+  test('income, losses, expenses, and compute are realized profit and loss', () => {
+    const t = deriveTreasury(
+      [entry('deposit', 100_000), entry('income', 1_500), entry('loss', -400), entry('expense', -100), entry('compute', -25)],
+      { protectedFraction: 0 },
+      'paper',
+      NOW,
+    );
+    expect(t.netPnlCents).toBe(975);
+    expect(t.totalCents).toBe(100_975);
+    expect(t.computeSpentCents).toBe(25);
+  });
+
+  test('today counts only entries since midnight UTC, and compute only this month', () => {
+    const t = deriveTreasury(
+      [entry('deposit', 100_000), entry('income', 500, '2026-11-27T23:59:00Z'), entry('income', 200), entry('compute', -9, '2026-10-31T12:00:00Z'), entry('compute', -3)],
+      { protectedFraction: 0 },
+      'paper',
+      NOW,
+    );
+    expect(t.todayPnlCents).toBe(197);
+    expect(t.netPnlCents).toBe(688);
+    expect(t.computeSpentCents).toBe(3);
+  });
+
+  test('the protected reserve is a share of the total that never exceeds undeployed cash', () => {
+    const a = deriveTreasury([entry('deposit', 100_000)], { protectedFraction: 0.4 }, 'paper', NOW);
+    expect(a.protectedCents).toBe(40_000);
+    expect(a.availableCents).toBe(60_000);
+    const b = deriveTreasury([entry('deposit', 100_000), entry('allocation', 80_000)], { protectedFraction: 0.4 }, 'paper', NOW);
+    expect(b.protectedCents).toBe(20_000);
+    expect(b.availableCents).toBe(0);
+    expect(b.availableCents + b.deployedCents + b.protectedCents).toBe(b.totalCents);
+  });
+
+  test('the mode is carried through', () => {
+    expect(deriveTreasury([], { protectedFraction: 0.4 }, 'live', NOW).mode).toBe('live');
+  });
+});
+
+describe('formatUsd and parseUsd', () => {
+  test('formats cents as dollars with an optional sign', () => {
+    expect(formatUsd(128_420)).toBe('$1,284.20');
+    expect(formatUsd(1_200, { sign: true })).toBe('+$12.00');
+    expect(formatUsd(-310)).toBe('−$3.10');
+    expect(formatUsd(0, { sign: true })).toBe('$0.00');
+  });
+
+  test('parses typed dollars and refuses what is not money', () => {
+    expect(parseUsd('25')).toBe(2_500);
+    expect(parseUsd('25.5')).toBe(2_550);
+    expect(parseUsd('$1,000.00')).toBe(100_000);
+    expect(parseUsd('-5')).toBeNull();
+    expect(parseUsd('1.234')).toBeNull();
+    expect(parseUsd('abc')).toBeNull();
+  });
+});

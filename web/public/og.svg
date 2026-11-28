@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" viewBox="0 0 1200 630">
+  <!-- This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. If a copy of the MPL was not distributed with this file, You can obtain one at https://mozilla.org/MPL/2.0/. -->
+  <defs>
+    <radialGradient id="h" cx="600" cy="760" r="620" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#FF8A00" stop-opacity=".75"/>
+      <stop offset=".35" stop-color="#FF4B6E" stop-opacity=".45"/>
+      <stop offset=".65" stop-color="#7A00FF" stop-opacity=".3"/>
+      <stop offset="1" stop-color="#7A00FF" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="s">
+      <stop offset="0" stop-color="#FFE5A6" stop-opacity=".85"/>
+      <stop offset=".35" stop-color="#FF8A00" stop-opacity=".5"/>
+      <stop offset=".7" stop-color="#FF4B6E" stop-opacity=".18"/>
+      <stop offset="1" stop-color="#FF4B6E" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="t" x1="725" x2="875" y1="0" y2="0" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#A64DFF"/>
+      <stop offset=".5" stop-color="#FF4B6E"/>
+      <stop offset="1" stop-color="#FF8A00"/>
+    </linearGradient>
+  </defs>
+  <rect width="1200" height="630" fill="#0B0B12"/>
+  <rect width="1200" height="630" fill="url(#h)"/>
+  <ellipse cx="600" cy="235" rx="300" ry="150" fill="url(#s)"/>
+  <g transform="translate(428 118) scale(1)">
+    <path d="M 24 100 Q 42 72 63 35 Q 77 12 91 36 L 112 74 Q 124 95 138 73 L 159 35 Q 173 12 187 36 L 208 74 Q 220 95 234 73 L 255 35 Q 269 12 283 36 L 320 100" fill="none" stroke="#fff" stroke-width="32" stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
+  <text x="600" y="345" text-anchor="middle" font-family="Inter, 'Helvetica Neue', Arial, sans-serif" font-size="22" font-weight="600" letter-spacing="9" fill="#ffffff" fill-opacity=".6">AWA™ · AUTONOMOUS WEALTH AGENT</text>
+  <text x="600" y="430" text-anchor="middle" font-family="Inter, 'Helvetica Neue', Arial, sans-serif" font-size="62" font-weight="700" letter-spacing="-2.5" fill="#ffffff">An AI wealth company that</text>
+  <text x="600" y="500" text-anchor="middle" font-family="Inter, 'Helvetica Neue', Arial, sans-serif" font-size="62" font-weight="700" letter-spacing="-2.5" fill="#ffffff">works for you <tspan fill="url(#t)">24/7.</tspan></text>
+  <text x="600" y="570" text-anchor="middle" font-family="Inter, 'Helvetica Neue', Arial, sans-serif" font-size="22" fill="#ffffff" fill-opacity=".55">Start free with $1,000 in paper money · Open source</text>
+</svg>

@@ -1,0 +1,107 @@
+/*
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ */
+
+/* Pixel Ascension: each pixel of the mark rises and brightens in turn. */
+.awa-pixel {
+  animation: awa-pixel 2.8s infinite ease-in-out;
+  transform-box: fill-box;
+}
+
+@keyframes awa-pixel {
+  0%,
+  100% {
+    opacity: 0.12;
+    transform: translateY(5px);
+  }
+  50% {
+    opacity: 1;
+    transform: translateY(-4px);
+  }
+}
+
+/* The glow under the hero mark, the sunrise of the brand board. */
+@keyframes awa-sunrise {
+  0%,
+  100% {
+    opacity: 0.75;
+    transform: translateY(6%) scale(0.96);
+  }
+  50% {
+    opacity: 1;
+    transform: translateY(0) scale(1.04);
+  }
+}
+
+.awa-sunrise {
+  animation: awa-sunrise 6s ease-in-out infinite;
+}
+
+/* A new row (ledger entry, decision, subagent) arriving. */
+@keyframes awa-arrive {
+  from {
+    opacity: 0;
+    transform: translateY(-6px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.awa-arrive {
+  animation: awa-arrive 0.45s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+
+/* The caret of text the agent is still writing. */
+@keyframes awa-caret {
+  50% {
+    opacity: 0;
+  }
+}
+
+.awa-caret::after {
+  content: '';
+  display: inline-block;
+  width: 0.5em;
+  height: 1em;
+  margin-left: 2px;
+  vertical-align: -0.15em;
+  background: var(--color-amber);
+  border-radius: 2px;
+  animation: awa-caret 1s steps(1) infinite;
+}
+
+/* A shimmer for skeletons and the label of the state the agent is in. */
+@keyframes awa-shimmer {
+  from {
+    background-position: -200% 0;
+  }
+  to {
+    background-position: 200% 0;
+  }
+}
+
+.awa-shimmer-text {
+  background: linear-gradient(90deg, currentColor 0%, var(--color-amber) 45%, var(--color-sunset) 55%, currentColor 100%);
+  background-size: 200% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: awa-shimmer 2.4s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .awa-pixel,
+  .awa-sunrise,
+  .awa-arrive,
+  .awa-caret::after,
+  .awa-shimmer-text {
+    animation: none;
+  }
+  .awa-shimmer-text {
+    color: inherit;
+  }
+}

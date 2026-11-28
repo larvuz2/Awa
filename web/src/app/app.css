@@ -1,0 +1,246 @@
+/*
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ */
+
+/*
+ * The app's own motion and chrome, beside the brand's tokens (styles.css) and the motion identity
+ * (motion.css). Colors are the brand's values written out, since a theme variable Tailwind sees no
+ * utility use for is not emitted. Every animation here stops under prefers-reduced-motion.
+ */
+
+html,
+body,
+#root {
+  height: 100%;
+  background: #08080d;
+}
+
+body {
+  overscroll-behavior: none;
+}
+
+/* A hairline, quiet scrollbar that matches the chrome. */
+.awa-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: #262634 transparent;
+}
+.awa-scroll::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+.awa-scroll::-webkit-scrollbar-thumb {
+  background: #262634;
+  border-radius: 999px;
+  border: 3px solid transparent;
+  background-clip: padding-box;
+}
+.awa-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.awa-no-scrollbar {
+  scrollbar-width: none;
+}
+.awa-no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+/* Keyboard focus: an amber ring that only keyboard users see. */
+:where(button, a, input, textarea, select, [tabindex]):focus-visible {
+  outline: 2px solid #ff8a00;
+  outline-offset: 2px;
+  border-radius: 8px;
+}
+
+/* A panel tab that just received something: a warm glow that fades. */
+@keyframes awa-glow {
+  0% {
+    box-shadow: 0 0 0 0 rgb(255 138 0 / 0);
+    background-color: rgb(255 138 0 / 0);
+  }
+  25% {
+    box-shadow: 0 0 22px 2px rgb(255 138 0 / 0.35);
+    background-color: rgb(255 138 0 / 0.14);
+  }
+  100% {
+    box-shadow: 0 0 0 0 rgb(255 138 0 / 0);
+    background-color: rgb(255 138 0 / 0);
+  }
+}
+.awa-glow {
+  animation: awa-glow 2.4s ease-out 1;
+}
+
+/* A badge with news: a soft ring that breathes a few times. */
+@keyframes awa-badge {
+  0% {
+    box-shadow: 0 0 0 0 rgb(255 75 110 / 0.6);
+  }
+  70% {
+    box-shadow: 0 0 0 7px rgb(255 75 110 / 0);
+  }
+  100% {
+    box-shadow: 0 0 0 0 rgb(255 75 110 / 0);
+  }
+}
+.awa-badge-pulse {
+  animation: awa-badge 1.6s ease-out 3;
+}
+
+/* A number that just changed: a brief lift in brightness. */
+@keyframes awa-flash-gain {
+  0% {
+    color: #2fd98b;
+    text-shadow: 0 0 18px rgb(47 217 139 / 0.55);
+  }
+  100% {
+    text-shadow: 0 0 0 rgb(47 217 139 / 0);
+  }
+}
+.awa-flash-gain {
+  animation: awa-flash-gain 1.8s ease-out 1;
+}
+
+/* The growth arrow beside the total: plays, holds, and fades. */
+@keyframes awa-fade-out {
+  0%,
+  70% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+.awa-fade-out {
+  animation: awa-fade-out 3.4s ease-in 1 both;
+}
+
+/* A soft rise for overlays: the lightbox, menus, and toasts. */
+@keyframes awa-pop {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+.awa-pop {
+  animation: awa-pop 0.22s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+
+@keyframes awa-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+.awa-fade-in {
+  animation: awa-fade-in 0.2s ease-out both;
+}
+
+/* The tool row's running indicator. */
+@keyframes awa-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+.awa-spin {
+  animation: awa-spin 0.9s linear infinite;
+}
+
+/* The equity chart's line drawing itself in on first paint. */
+@keyframes awa-draw {
+  from {
+    stroke-dashoffset: 1;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+.awa-draw {
+  stroke-dasharray: 1;
+  animation: awa-draw 1.1s cubic-bezier(0.3, 0.7, 0.2, 1) both;
+}
+
+/* A skeleton row while something loads. */
+.awa-skeleton {
+  background: linear-gradient(90deg, #16161f 0%, #1e1e2a 50%, #16161f 100%);
+  background-size: 200% 100%;
+  animation: awa-shimmer 1.6s linear infinite;
+}
+
+/* The resize handle of the right panel. */
+.awa-resize {
+  cursor: col-resize;
+  touch-action: none;
+}
+.awa-resize::after {
+  content: '';
+  position: absolute;
+  inset: 0 3px;
+  background: transparent;
+  transition: background-color 0.15s;
+}
+.awa-resize:hover::after,
+.awa-resize[data-dragging='true']::after {
+  background: rgb(255 138 0 / 0.5);
+}
+
+/* A range input in the brand. */
+.awa-range {
+  appearance: none;
+  height: 4px;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #ff8a00 var(--fill, 0%), #262634 var(--fill, 0%));
+}
+.awa-range::-webkit-slider-thumb {
+  appearance: none;
+  width: 16px;
+  height: 16px;
+  border-radius: 999px;
+  background: #f5f6f8;
+  border: 3px solid #ff8a00;
+  cursor: pointer;
+}
+.awa-range::-moz-range-thumb {
+  width: 12px;
+  height: 12px;
+  border-radius: 999px;
+  background: #f5f6f8;
+  border: 3px solid #ff8a00;
+  cursor: pointer;
+}
+
+/* Masonry columns of the library. */
+.awa-masonry {
+  column-gap: 10px;
+}
+.awa-masonry > * {
+  break-inside: avoid;
+  margin-bottom: 10px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .awa-glow,
+  .awa-badge-pulse,
+  .awa-flash-gain,
+  .awa-fade-out,
+  .awa-pop,
+  .awa-fade-in,
+  .awa-draw,
+  .awa-skeleton {
+    animation: none;
+  }
+  .awa-draw {
+    stroke-dasharray: none;
+  }
+  .awa-spin {
+    animation-duration: 3s;
+  }
+}

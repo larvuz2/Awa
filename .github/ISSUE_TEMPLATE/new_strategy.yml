@@ -1,0 +1,74 @@
+name: New strategy template
+description: Propose a kind of opportunity the agent should know how to research, test on paper, and run.
+labels: [strategy]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        A strategy template is a starting hypothesis the agent can pick up: what the opportunity is, how to test it
+        on paper, and how it fails. AWA only runs a strategy inside the user's risk policy, and only where it is
+        legal for that user. Templates that depend on deceiving people, evading rules, or anything unlawful are closed.
+  - type: input
+    id: name
+    attributes:
+      label: Name
+      placeholder: Digital templates on a marketplace
+    validations:
+      required: true
+  - type: dropdown
+    id: category
+    attributes:
+      label: Category
+      options:
+        - markets
+        - prediction
+        - digital_products
+        - services
+        - yield
+        - commerce
+        - research
+        - other (say which below)
+    validations:
+      required: true
+  - type: textarea
+    id: hypothesis
+    attributes:
+      label: Hypothesis
+      description: Why this should make money, in one or two sentences.
+    validations:
+      required: true
+  - type: textarea
+    id: connectors
+    attributes:
+      label: Connectors it needs
+      description: Which connectors of catalog.json it acts through, and any it needs that do not exist yet.
+    validations:
+      required: true
+  - type: textarea
+    id: economics
+    attributes:
+      label: Economics
+      description: Typical capital, expected return, worst-case loss, time to first result, and the compute it costs to run.
+    validations:
+      required: true
+  - type: textarea
+    id: test
+    attributes:
+      label: How to test it on paper
+      description: What a paper run looks like and what result would confirm or reject the hypothesis.
+    validations:
+      required: true
+  - type: textarea
+    id: verify
+    attributes:
+      label: How results are verified
+      description: What source of record (a connector's payout, an order, a statement) confirms income, as opposed to the agent's word.
+    validations:
+      required: true
+  - type: textarea
+    id: risks
+    attributes:
+      label: Risks and legal considerations
+      description: How it fails, and any jurisdictions, licenses, or platform terms that restrict it.
+    validations:
+      required: true

@@ -1,0 +1,57 @@
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+# Netlify builds the AWA site (web/) from this file alone: connecting the repository needs no build
+# setting in the dashboard. The Supabase project and the control plane's address are the site's
+# environment variables (VITE_SUPABASE_URL, VITE_SUPABASE_PUBLISHABLE_KEY, VITE_AWA_API_URL); without
+# them the site builds and runs its in-browser demo.
+
+[build]
+  # No `base`: the build runs at the repository root, not web/, because the site imports @awa/core
+  # and catalog.json, which resolve only through the root's npm workspaces.
+  # npm 11, whatever the build image ships: npm 10's installer fails on this tree.
+  command = "npx -y npm@11 ci && npm run build --workspace web"
+  publish = "web/dist"
+  # A push that touches none of the site, what it imports, the lockfile, or this file is not rebuilt.
+  # Exit status 0 skips the build; the comparison only yields it when both commits are known and
+  # differ, so a first build, or one whose previous commit is not in the clone, always runs.
+  ignore = '[ -n "$CACHED_COMMIT_REF" ] && [ "$CACHED_COMMIT_REF" != "$COMMIT_REF" ] && git diff --quiet "$CACHED_COMMIT_REF" "$COMMIT_REF" -- web core catalog.json package.json package-lock.json netlify.toml'
+
+[build.environment]
+  NODE_VERSION = "22"
+  # Netlify installs dependencies with the image's npm before the command runs; this turns that step
+  # into `npm install --version`, a no-op, so the only install is the command's npm 11 `ci`.
+  NPM_FLAGS = "--version"
+
+# The landing page and the app are files (dist/index.html and dist/app/index.html), so / and /app/
+# are real paths. The app's own routes (/app/billing and the like) are drawn by the client, so every
+# path under /app/ that is not a file is answered with the app's page. A file that exists, such as
+# a hashed asset, is served as itself: a rule without `force` never shadows one.
+[[redirects]]
+  from = "/app/*"
+  to = "/app/index.html"
+  status = 200
+
+[[headers]]
+  for = "/*"
+  [headers.values]
+    # Scripts and styles come from the site itself; styles also allow inline, for the style
+    # attributes React sets for motion and accent colors. Connections are open to any HTTPS origin
+    # because the Supabase project and the control plane are named by the build's environment,
+    # which this file cannot read. Pictures come from any HTTPS origin too (the evidence library's
+    # files), from `data:` (generated art), and from `blob:`. The only frame is Stripe Checkout.
+    Content-Security-Policy = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; font-src 'self'; connect-src 'self' https:; frame-src https://checkout.stripe.com; frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'"
+    # This host only: a site moved to a domain of its own decides for that domain's other hosts itself
+    Strict-Transport-Security = "max-age=31536000"
+    X-Content-Type-Options = "nosniff"
+    X-Frame-Options = "DENY"
+    Referrer-Policy = "strict-origin-when-cross-origin"
+    # Payment is allowed for Stripe Checkout's frame alone, which needs it for wallets.
+    Permissions-Policy = "camera=(), microphone=(), geolocation=(), payment=(self \"https://checkout.stripe.com\"), usb=()"
+
+# Vite names every file under assets/ after a hash of its content, so one can be cached for good.
+[[headers]]
+  for = "/assets/*"
+  [headers.values]
+    Cache-Control = "public, max-age=31536000, immutable"

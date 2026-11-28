@@ -1,0 +1,72 @@
+name: Bug report
+description: Something AWA does that it should not, or does not do that it should.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for taking the time to report this. If the bug lets the agent or another user move money or read
+        someone else's data, stop here and follow [SECURITY.md](../blob/main/SECURITY.md) instead.
+  - type: dropdown
+    id: where
+    attributes:
+      label: Where it happens
+      options:
+        - In-browser demo (no backend)
+        - Local development (`npm run dev`)
+        - A deployed instance
+    validations:
+      required: true
+  - type: dropdown
+    id: part
+    attributes:
+      label: Part
+      multiple: true
+      options:
+        - Landing page
+        - App (conversation)
+        - App (right panel - money log, decisions, connectors, library, subagents)
+        - Billing
+        - Agent behavior
+        - Risk engine or treasury
+        - Control plane API
+        - Supabase migrations
+        - Other
+    validations:
+      required: true
+  - type: dropdown
+    id: mode
+    attributes:
+      label: Treasury mode
+      options:
+        - Paper
+        - Live
+        - Not applicable
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what happened instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open the app in demo mode
+        2. Ask the agent to ...
+        3. Approve the decision ...
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs or screenshots
+      description: The control plane's log, the browser console, or a screenshot. Remove keys, tokens, and email addresses first.
+      render: text
+  - type: input
+    id: version
+    attributes:
+      label: Commit or version
+      placeholder: main @ abc1234

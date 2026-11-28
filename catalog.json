@@ -1,0 +1,62 @@
+{
+  "brand": "AWA",
+  "expansion": "Autonomous Wealth Agent",
+  "tagline": "An AI wealth company that works for you 24/7.",
+  "idea": "A personal economic engine that discovers, executes, and compounds opportunities.",
+  "paperCapitalCents": 100000,
+  "colors": {
+    "midnight": "#0B0B12",
+    "violet": "#7A00FF",
+    "sunset": "#FF4B6E",
+    "amber": "#FF8A00",
+    "dawn": "#FFE5A6",
+    "mist": "#F5F6F8"
+  },
+  "plans": [
+    {
+      "id": "free",
+      "name": "Starter",
+      "priceMonthlyCents": 0,
+      "tagline": "Watch your agent work with $1,000 of paper capital.",
+      "features": ["$1,000 simulated capital", "1 principal agent", "Daily wake-ups", "Money log and decision history", "Screenshot vault"],
+      "computeBudgetCents": 300,
+      "live": false,
+      "performanceFee": 0
+    },
+    {
+      "id": "pro",
+      "name": "Pro",
+      "priceMonthlyCents": 2900,
+      "tagline": "Real money, your limits, around the clock.",
+      "features": ["Everything in Starter", "Live capital with approvals", "Hourly wake-ups", "Specialist subagents", "All connectors", "$30 of agent compute included"],
+      "computeBudgetCents": 3000,
+      "live": true,
+      "performanceFee": 0.1,
+      "highlighted": true
+    },
+    {
+      "id": "max",
+      "name": "Max",
+      "priceMonthlyCents": 9900,
+      "tagline": "More compute, more strategies, priority execution.",
+      "features": ["Everything in Pro", "Event-driven wake-ups", "Deep reasoning on every decision", "Priority execution", "$120 of agent compute included"],
+      "computeBudgetCents": 12000,
+      "live": true,
+      "performanceFee": 0.08
+    }
+  ],
+  "connectors": [
+    { "id": "stripe", "name": "Stripe", "category": "payments", "description": "Receive payments for products and services your agent sells.", "scopes": ["create payment links", "read payouts"] },
+    { "id": "bank", "name": "Bank account", "category": "payments", "description": "Fund your treasury and withdraw earnings.", "scopes": ["deposit", "withdraw to you"] },
+    { "id": "wallet", "name": "Digital wallet", "category": "wallet", "description": "Hold and move digital dollars and assets.", "scopes": ["read balances", "send with approval"] },
+    { "id": "exchange", "name": "Exchange", "category": "markets", "description": "Trade listed assets within your limits.", "scopes": ["read prices", "place orders within limits"] },
+    { "id": "brokerage", "name": "Brokerage", "category": "markets", "description": "Stocks and ETFs through a regulated broker.", "scopes": ["read portfolio", "place orders within limits"] },
+    { "id": "prediction", "name": "Prediction markets", "category": "markets", "description": "Price events and take positions where legal.", "scopes": ["read markets", "take positions within limits"] },
+    { "id": "shopify", "name": "Shopify", "category": "commerce", "description": "Launch and run storefronts for digital products.", "scopes": ["create products", "read orders"] },
+    { "id": "gumroad", "name": "Gumroad", "category": "commerce", "description": "Sell templates, guides, and digital goods.", "scopes": ["publish products", "read sales"] },
+    { "id": "upwork", "name": "Freelance marketplaces", "category": "work", "description": "Find and deliver paid tasks an agent can do.", "scopes": ["read listings", "submit proposals with approval"] },
+    { "id": "github", "name": "GitHub", "category": "work", "description": "Ship code your agent builds: tools, bots, sites.", "scopes": ["create repositories", "open pull requests"] },
+    { "id": "market-data", "name": "Market data", "category": "data", "description": "Prices, fundamentals, and news for research.", "scopes": ["read"] },
+    { "id": "web", "name": "Web research", "category": "data", "description": "Search and read the open web.", "scopes": ["search", "fetch pages"] }
+  ]
+}

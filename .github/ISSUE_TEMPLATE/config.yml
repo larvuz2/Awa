@@ -1,0 +1,3 @@
+# Security problems are never filed as issues: GitHub links SECURITY.md from the issue chooser, and
+# it says how to report one privately.
+blank_issues_enabled: false

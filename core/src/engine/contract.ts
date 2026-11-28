@@ -1,0 +1,158 @@
+/*
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ */
+
+/**
+ * The engine's seams: where it keeps records ({@link Store}), what thinks for it
+ * ({@link AgentRuntime}), and the tools a runtime calls ({@link ToolDef}).
+ *
+ * The engine is AWA's economic operating system without any I/O of its own. The control plane runs
+ * it with a Postgres store and the Claude Agent SDK as its runtime; the site's demo runs the very
+ * same engine in the browser with a memory store and the scripted runtime, so a visitor sees the
+ * real ledger, risk engine, and approval flow, only with a scripted mind and paper money.
+ *
+ * A runtime never touches money. It calls tools; a tool that would move capital goes through the
+ * risk engine and the decision flow, and only the engine writes the ledger.
+ * @module
+ */
+import type { z } from 'zod';
+import type { AwaEvent, AwaEventBody } from '../events.ts';
+import type { PlanId, Profile, WorkspaceSnapshot } from '../types.ts';
+
+/** Where the engine keeps each user's records. */
+export interface Store {
+  /**
+   * Reads a user's workspace.
+   *
+   * @returns The snapshot, or `null` for a user the store has never seen.
+   */
+  load(userId: string): Promise<WorkspaceSnapshot | null>;
+  /** Writes a new user's first snapshot. */
+  create(snapshot: WorkspaceSnapshot): Promise<void>;
+  /**
+   * Records one event and the snapshot it led to.
+   *
+   * Called in `seq` order per user. A Postgres store upserts the records the event names (a ledger
+   * entry is inserted, never updated); a memory store keeps the snapshot.
+   */
+  persist(userId: string, event: AwaEvent, next: WorkspaceSnapshot): Promise<void>;
+  /** The user's events after `seq`, for a client resuming its stream; empty where not kept. */
+  eventsSince(userId: string, seq: number): Promise<AwaEvent[]>;
+}
+
+/** Why a turn runs. */
+export type TurnReason = 'message' | 'schedule' | 'event' | 'approval';
+
+/** One turn of the agent. */
+export interface Turn {
+  userId: string;
+  runId: string;
+  /** The agent message this turn writes into. */
+  messageId: string;
+  reason: TurnReason;
+  /** What the agent is asked: the user's words, or the engine's description of a wake-up. */
+  prompt: string;
+}
+
+/** What a turn may see and do. */
+export interface TurnContext {
+  /** The agent message this turn writes into, which decisions and library items link back to. */
+  readonly messageId?: string;
+  /** The run this turn is. */
+  readonly runId?: string;
+  /** The workspace as of now; read again after a tool call to see its effect. */
+  snapshot(): WorkspaceSnapshot;
+  /** Publishes an event: text as it is written, tool calls, subagents, the agent's state. */
+  emit(event: AwaEventBody): void;
+  /**
+   * Calls one of {@link TOOLS} by name, as the agent. Throws on unknown names or invalid input.
+   *
+   * The engine emits `tool.started` and `tool.finished` for the call into the turn's message, so a
+   * runtime never emits them for an AWA tool itself. `toolCallId` reuses an id the runtime already
+   * has (the Agent SDK's `tool_use` id); `silent` skips the two events for a runtime that draws the
+   * row its own way.
+   */
+  call(name: string, input: unknown, opts?: { toolCallId?: string; silent?: boolean }): Promise<ToolResult>;
+  /** Aborted when the user pauses the agent or the turn exceeds its budget. */
+  signal: AbortSignal;
+  /** A new id for a subagent, tool call, or library item. */
+  id(prefix: string): string;
+  /** The current time (the demo's clock runs faster than the wall's). */
+  now(): Date;
+}
+
+/** What thinks: the Claude Agent SDK on the server, a script in the demo. */
+export interface AgentRuntime {
+  /** A name for logs and the health check: `claude-agent-sdk`, `scripted`. */
+  readonly name: string;
+  /**
+   * Runs a turn to its end, writing into `turn.messageId` through `ctx.emit` and acting through
+   * `ctx.call`. The engine marks the message done, settles compute cost, and returns the agent to
+   * idle afterwards, whether this resolves or throws.
+   *
+   * @returns The compute the turn cost, in cents, as the runtime measured it.
+   */
+  run(turn: Turn, ctx: TurnContext): Promise<{ costCents: number }>;
+}
+
+/** A tool's result as the agent reads it. */
+export interface ToolResult {
+  /** Text for the model. */
+  text: string;
+  /** One line for the conversation's tool row. */
+  summary: string;
+  /** Structured data for the runtime's own use (the scripted runtime reads ids from it). */
+  data?: unknown;
+  isError?: boolean;
+}
+
+/**
+ * One tool of the agent: a name, what it is for, its input as a Zod object, and what it does.
+ *
+ * The Agent SDK runtime serves each as an in-process MCP tool (`tool(name, description,
+ * input.shape, …)`); the scripted runtime calls `run` through {@link TurnContext.call}.
+ */
+export interface ToolDef<S extends z.ZodRawShape = z.ZodRawShape> {
+  name: string;
+  description: string;
+  input: z.ZodObject<S>;
+  /** Whether it only reads, which lets a runtime call several at once and skip approval. */
+  readOnly: boolean;
+  /** The one-line summary of an input the conversation's tool row shows; JSON when absent. */
+  describe?(input: z.infer<z.ZodObject<S>>): string;
+  run(engine: EngineTools, userId: string, input: z.infer<z.ZodObject<S>>, ctx: TurnContext): Promise<ToolResult>;
+}
+
+/**
+ * What a tool may do to the engine. Implemented by the engine; tools are the only callers.
+ * Every method validates and records through the event stream.
+ */
+export interface EngineTools {
+  snapshot(userId: string): WorkspaceSnapshot;
+  emit(userId: string, event: AwaEventBody): void;
+}
+
+/** The engine's public face: what the control plane's routes and the demo client call. */
+export interface EngineApi {
+  /** The workspace, created on first sight of a user. */
+  workspace(userId: string, profile?: Partial<Profile>): Promise<WorkspaceSnapshot>;
+  /** Follows a user's events; replays those after `sinceSeq` first. Returns an unsubscribe. */
+  subscribe(userId: string, listener: (e: AwaEvent) => void, sinceSeq?: number): Promise<() => void>;
+  /** Sends the user's message and starts a turn (queued behind a running one). */
+  sendMessage(userId: string, text: string): Promise<{ messageId: string }>;
+  /** Starts a scheduled or event-driven turn with no user message. */
+  wake(userId: string, reason: Exclude<TurnReason, 'message'>, prompt: string): Promise<void>;
+  /** Advances the paper market: settles active strategies, writes income and losses. */
+  tick(userId: string): Promise<void>;
+  setPaused(userId: string, paused: boolean): Promise<boolean>;
+  approve(userId: string, decisionId: string): Promise<WorkspaceSnapshot['decisions'][number]>;
+  reject(userId: string, decisionId: string): Promise<WorkspaceSnapshot['decisions'][number]>;
+  setConnector(userId: string, connectorId: string, connected: boolean): Promise<WorkspaceSnapshot['connectors'][number]>;
+  updatePolicy(userId: string, patch: Partial<WorkspaceSnapshot['policy']>): Promise<WorkspaceSnapshot['policy']>;
+  /** Records money the user put in, confirmed by the payment provider (`ref` is its id). */
+  deposit(userId: string, amountCents: number, ref: string): Promise<void>;
+  /** Records the user's plan after a subscription changes. */
+  setPlan(userId: string, planId: PlanId, status: WorkspaceSnapshot['subscription']['status'], renewsAt?: string): Promise<void>;
+}

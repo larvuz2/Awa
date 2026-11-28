@@ -1,0 +1,16 @@
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+# Who is asked to review a pull request, by path. Replace the placeholder handles with real
+# GitHub users or teams and uncomment. The economics and the money paths should always have an
+# owner: a change there can move a user's money.
+#
+# *                       @larvuz2
+# /core/src/risk.ts       @larvuz2
+# /core/src/treasury.ts   @larvuz2
+# /core/src/allocator.ts  @larvuz2
+# /core/src/engine/       @larvuz2
+# /control/               @larvuz2
+# /supabase/migrations/   @larvuz2
+# /catalog.json           @larvuz2

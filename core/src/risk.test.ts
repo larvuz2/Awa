@@ -1,0 +1,118 @@
+/*
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ */
+
+/**
+ * Tests of the risk engine: every check passing and failing, and the approval threshold.
+ * @module
+ */
+import { describe, expect, test } from 'vitest';
+import { DEFAULT_POLICY, evaluate, type Proposal } from './risk.ts';
+import { deriveTreasury } from './treasury.ts';
+import type { RiskPolicy, Treasury } from './types.ts';
+
+const NOW = new Date('2026-11-28T15:00:00Z');
+
+function treasury(extra: { allocated?: number; today?: number; compute?: number } = {}, mode: 'paper' | 'live' = 'paper'): Treasury {
+  const ledger = [
+    { id: 'd', at: '2026-11-01T00:00:00Z', kind: 'deposit' as const, amountCents: 100_000, description: '', verified: true },
+    ...(extra.allocated ? [{ id: 'a', at: '2026-11-02T00:00:00Z', kind: 'allocation' as const, amountCents: extra.allocated, description: '', verified: true }] : []),
+    ...(extra.today ? [{ id: 't', at: '2026-11-28T09:00:00Z', kind: extra.today > 0 ? ('income' as const) : ('loss' as const), amountCents: extra.today, description: '', verified: true }] : []),
+    ...(extra.compute ? [{ id: 'c', at: '2026-11-28T09:00:00Z', kind: 'compute' as const, amountCents: -extra.compute, description: '', verified: true }] : []),
+  ];
+  return deriveTreasury(ledger, DEFAULT_POLICY, mode, NOW);
+}
+
+function allocate(amountCents: number, more: Partial<Proposal> = {}): Proposal {
+  return {
+    kind: 'allocate',
+    title: 'test',
+    rationale: 'test',
+    strategy: { id: 's', category: 'digital_products', allocatedCents: 0 },
+    amountCents,
+    maxLossCents: Math.min(amountCents, 2_000),
+    confidence: 0.6,
+    ...more,
+  };
+}
+
+function check(name: string, p: Proposal, t: Treasury, policy: RiskPolicy = DEFAULT_POLICY): boolean | undefined {
+  return evaluate(p, t, policy).checks.find((c) => c.name === name)?.passed;
+}
+
+describe('evaluate', () => {
+  test('a small move within every limit is approved without the user', () => {
+    const v = evaluate(allocate(4_000), treasury(), DEFAULT_POLICY);
+    expect(v.status).toBe('approved');
+    expect(v.requiresApproval).toBe(false);
+    expect(v.checks.every((c) => c.passed)).toBe(true);
+  });
+
+  test('a move above the auto-approve limit waits for the user', () => {
+    const v = evaluate(allocate(6_000), treasury(), DEFAULT_POLICY);
+    expect(v.status).toBe('awaiting_approval');
+    expect(v.requiresApproval).toBe(true);
+  });
+
+  test('any live money waits for the user, however small', () => {
+    expect(evaluate(allocate(500), treasury({}, 'live'), DEFAULT_POLICY).status).toBe('awaiting_approval');
+  });
+
+  test('more than the available cash fails the available capital check', () => {
+    const t = treasury({ allocated: 55_000 });
+    expect(check('Available capital', allocate(10_000, { strategy: { id: 's', category: 'x', allocatedCents: 0 } }), t)).toBe(false);
+    expect(check('Available capital', allocate(4_000), t)).toBe(true);
+  });
+
+  test('over-concentration in one strategy is blocked', () => {
+    const p = allocate(5_000, { strategy: { id: 's', category: 'x', allocatedCents: 18_000 } });
+    expect(check('Concentration', p, treasury())).toBe(false);
+    expect(evaluate(p, treasury(), DEFAULT_POLICY).status).toBe('blocked');
+    expect(check('Concentration', allocate(20_000), treasury())).toBe(true);
+  });
+
+  test('a move into the protected reserve is blocked', () => {
+    const t = treasury({ allocated: 58_000 });
+    expect(check('Protected reserve', allocate(3_000), t)).toBe(false);
+    expect(check('Protected reserve', allocate(2_000), t)).toBe(true);
+  });
+
+  test('a worst case beyond what is left of the daily loss limit is blocked', () => {
+    expect(check('Daily loss limit', allocate(4_000, { maxLossCents: 4_000 }), treasury({ today: -2_000 }))).toBe(false);
+    expect(check('Daily loss limit', allocate(4_000, { maxLossCents: 3_000 }), treasury({ today: -2_000 }))).toBe(true);
+    expect(check('Daily loss limit', allocate(6_000, { maxLossCents: undefined }), treasury())).toBe(false);
+  });
+
+  test('a blocked category is refused whatever the amount', () => {
+    const policy = { ...DEFAULT_POLICY, blockedCategories: ['prediction'] };
+    const v = evaluate(allocate(100, { strategy: { id: 's', category: 'prediction', allocatedCents: 0 } }), treasury(), policy);
+    expect(v.status).toBe('blocked');
+    expect(v.checks.find((c) => c.name === 'Allowed category')?.passed).toBe(false);
+  });
+
+  test('research beyond the compute budget is blocked, and so is research that cannot pay for itself', () => {
+    const r: Proposal = { kind: 'research', title: 'r', rationale: 'r', confidence: 0.5, computeCostCents: 200, expectedReturnCents: 100 };
+    const v = evaluate(r, treasury({ compute: 2_900 }), DEFAULT_POLICY);
+    expect(v.checks.find((c) => c.name === 'Compute budget')?.passed).toBe(false);
+    expect(v.checks.find((c) => c.name === 'Return on intelligence')?.passed).toBe(false);
+    const ok = evaluate({ ...r, expectedReturnCents: 500 }, treasury(), DEFAULT_POLICY);
+    expect(ok.status).toBe('approved');
+  });
+
+  test('a confidence outside 0..1 is blocked', () => {
+    expect(evaluate(allocate(100, { confidence: 1.5 }), treasury(), DEFAULT_POLICY).status).toBe('blocked');
+  });
+
+  test('decisions that move no capital skip the capital checks and never need approval', () => {
+    const v = evaluate({ kind: 'research', title: 'r', rationale: 'r', confidence: 0.9 }, treasury(), DEFAULT_POLICY);
+    expect(v.checks.map((c) => c.name)).toEqual(['Confidence']);
+    expect(v.status).toBe('approved');
+  });
+
+  test('the same proposal against the same state always gets the same verdict', () => {
+    const t = treasury({ allocated: 10_000 });
+    expect(evaluate(allocate(7_000), t, DEFAULT_POLICY)).toEqual(evaluate(allocate(7_000), t, DEFAULT_POLICY));
+  });
+});

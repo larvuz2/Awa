@@ -1,0 +1,62 @@
+name: New connector
+description: Propose an outside service the agent should be able to act through.
+labels: [connector]
+body:
+  - type: input
+    id: service
+    attributes:
+      label: Service
+      placeholder: Etsy
+    validations:
+      required: true
+  - type: dropdown
+    id: category
+    attributes:
+      label: Category
+      description: The connector categories of core/src/types.ts.
+      options:
+        - payments
+        - markets
+        - commerce
+        - work
+        - data
+        - wallet
+    validations:
+      required: true
+  - type: textarea
+    id: why
+    attributes:
+      label: What the agent would do with it
+      description: The strategies it unlocks.
+    validations:
+      required: true
+  - type: textarea
+    id: scopes
+    attributes:
+      label: Scopes
+      description: |
+        What the agent may do through it, in the user's words, one per line, as catalog.json lists them
+        ("read orders", "place orders within limits"). Say which scopes move money.
+    validations:
+      required: true
+  - type: textarea
+    id: auth
+    attributes:
+      label: Authentication and API
+      description: How a user connects it (OAuth, API key), links to its API documentation, and its rate limits.
+    validations:
+      required: true
+  - type: textarea
+    id: verify
+    attributes:
+      label: Verification
+      description: How the connector confirms money moved (webhooks, a transactions endpoint), so ledger entries can be marked verified.
+    validations:
+      required: true
+  - type: checkboxes
+    id: terms
+    attributes:
+      label: Terms
+      options:
+        - label: The service's terms allow automated access of this kind.
+          required: true

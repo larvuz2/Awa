@@ -1,0 +1,38 @@
+name: Feature request
+description: A capability AWA does not have yet.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: The problem
+      description: What you are trying to do and why AWA does not let you do it today.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: The proposal
+      description: What AWA should do. Say which parts it touches (core, control, web, agent, catalog, migrations) if you know.
+    validations:
+      required: true
+  - type: dropdown
+    id: money
+    attributes:
+      label: Does it move money or change what the risk engine allows?
+      options:
+        - "No"
+        - "Yes"
+        - Not sure
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+  - type: checkboxes
+    id: roadmap
+    attributes:
+      label: Roadmap
+      options:
+        - label: I checked [docs/roadmap.md](../blob/main/docs/roadmap.md) and this is not already planned.
