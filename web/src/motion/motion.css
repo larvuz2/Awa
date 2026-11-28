@@ -84,8 +84,19 @@
   }
 }
 
+/* The ink is a variable, not currentColor: the text's color is transparent so the gradient shows
+   through it, and currentColor would resolve to that transparent color. */
 .awa-shimmer-text {
-  background: linear-gradient(90deg, currentColor 0%, var(--color-amber) 45%, var(--color-sunset) 55%, currentColor 100%);
+  --awa-ink: rgb(245 246 248 / 0.85);
+  background: linear-gradient(
+    90deg,
+    var(--awa-ink) 0%,
+    var(--awa-ink) 30%,
+    var(--color-amber) 45%,
+    var(--color-sunset) 55%,
+    var(--awa-ink) 70%,
+    var(--awa-ink) 100%
+  );
   background-size: 200% 100%;
   -webkit-background-clip: text;
   background-clip: text;

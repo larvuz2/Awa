@@ -67,6 +67,7 @@ export function usePanelSignals(tab: PanelTab | 'chat', show: (tab: PanelTab) =>
   const [glow, setGlow] = useState<Partial<Record<PanelTab, number>>>({});
   const [unseen, setUnseen] = useState(0);
   const lastTouch = useRef(Date.now());
+  const announced = useRef(new Set<string>());
   const tabRef = useRef(tab);
   useEffect(() => {
     tabRef.current = tab;
@@ -81,6 +82,8 @@ export function usePanelSignals(tab: PanelTab | 'chat', show: (tab: PanelTab) =>
         if (e.type === 'ledger.entry' && e.entry.kind === 'income' && e.entry.amountCents > 0) {
           bump(setGlow, 'earnings');
         } else if (e.type === 'decision.updated' && e.decision.status === 'awaiting_approval') {
+          if (announced.current.has(e.decision.id)) return;
+          announced.current.add(e.decision.id);
           bump(setPulse, 'decisions');
           if (tabRef.current !== 'decisions') {
             toast({ tone: 'info', title: 'Your approval is needed', body: e.decision.title });

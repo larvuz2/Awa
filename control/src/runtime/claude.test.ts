@@ -190,6 +190,20 @@ describe('the Agent SDK runtime', () => {
     expect(await store.getAgentSession('local')).toEqual({ sessionId: SESSION, costUsd: 0.1234 });
   });
 
+  test('a turn stopped at its step limit says so and is still charged, though the SDK throws after its result', async () => {
+    const query: QueryFn = () =>
+      (async function* () {
+        yield result(0.5, { subtype: 'error_max_turns', is_error: true, errors: [] });
+        throw new Error('Claude Code returned an error result: Reached maximum number of turns (40)');
+      })();
+    const { plane: p } = await sdkPlane(query);
+    await p.engine.sendMessage('local', 'Go deep');
+    await p.engine.idle('local');
+    const s = p.engine.snapshot('local');
+    expect(s.messages.at(-1)?.text).not.toContain('Something went wrong');
+    expect(s.ledger.filter((e) => e.kind === 'compute').map((e) => e.amountCents)).toEqual([-50]);
+  });
+
   test('an agent with no compute left this month does not run', async () => {
     const q = recorded([[...turn]]);
     const { plane: p } = await sdkPlane(q.query);

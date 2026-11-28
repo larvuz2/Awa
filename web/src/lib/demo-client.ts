@@ -14,6 +14,9 @@
  * wakes on its own every minute or so. Right after the first subscriber arrives it runs one short
  * autonomous cycle, so the first thing a visitor sees is the agent at work.
  *
+ * The demo's compute budget is not enforced, so a visitor who stays a while still sees the agent
+ * wake on its own; the compute it spends is still written to the ledger and the usage meter.
+ *
  * Billing has no payment provider here: a plan change or a deposit is applied to the engine at
  * once (`setPlan`, `deposit`) and recorded as a demo invoice, and the result says no money moved.
  * One client exists per tab ({@link demoClient}), so React's development double-mount never starts
@@ -71,6 +74,7 @@ class DemoClient implements AwaClient {
       store: new MemoryStore(),
       runtime: new ScriptedRuntime({ speed: 1 }),
       wakeOnApproval: true,
+      enforceComputeBudget: false,
       onError: (error, context) => console.warn(`demo engine: ${context}`, error),
     });
     this.ready = this.boot();

@@ -1,0 +1,17 @@
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+# Builds the control plane's image with Cloud Build from the repository root:
+#
+#   gcloud builds submit --config control/cloudbuild.yaml \
+#     --substitutions _IMAGE=REGION-docker.pkg.dev/PROJECT/awa/control .
+steps:
+  - name: gcr.io/cloud-builders/docker
+    # BuildKit, so control/Dockerfile.dockerignore keeps the context small.
+    env: ['DOCKER_BUILDKIT=1']
+    args: ['build', '-f', 'control/Dockerfile', '-t', '${_IMAGE}', '.']
+images:
+  - '${_IMAGE}'
+substitutions:
+  _IMAGE: us-central1-docker.pkg.dev/${PROJECT_ID}/awa/control

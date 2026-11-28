@@ -26,7 +26,6 @@ await build({
   format: 'esm',
   target: 'node22',
   sourcemap: true,
-  external: Object.keys(manifest.dependencies ?? {}),
-  banner: { js: "import { createRequire } from 'node:module'; const require = createRequire(import.meta.url);" },
+  external: Object.keys(manifest.dependencies ?? {}).filter((name) => !name.startsWith('@awa/')),
   logLevel: 'info',
 });

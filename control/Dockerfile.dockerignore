@@ -1,0 +1,14 @@
+# The build context is the repository root; only what the image needs goes in.
+**/node_modules
+**/dist
+**/.env
+**/.env.*
+!**/.env.example
+**/.awa-data
+**/*.log
+.git
+.github
+web/*
+!web/package.json
+docs
+supabase
