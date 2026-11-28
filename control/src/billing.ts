@@ -200,6 +200,8 @@ export class Billing {
       throw new HttpError(400, 'Invalid Stripe signature.');
     }
     await this.handle(event);
+    // Stripe stops retrying once it has a 2xx, so what the event recorded is written first.
+    await this.opts.store.flush();
     return { received: true };
   }
 

@@ -20,11 +20,14 @@
  * for a moment and sent as one batch: one insert of every event, one upsert per table, one snapshot.
  * Batches of one user are written strictly one after another, in `seq` order. An event that records
  * money or a decision (`ledger.entry`, `decision.updated`, `strategy.updated`, `run.finished`) is
- * written before its `persist` resolves; the rest resolve once queued. A batch that fails is put
- * back at the front of the queue and retried, so nothing is dropped while the database is briefly
- * away; every write in a batch is idempotent, so a batch written twice is the same as once.
+ * sent at once instead of after the gathering delay, and its `persist` resolves only once it is
+ * written; the rest resolve once queued. A batch that fails is put back at the front of the queue
+ * and retried, so nothing is dropped while the database is briefly away; every write in a batch is
+ * idempotent, so a batch written twice is the same as once. Events are written before the
+ * snapshot, so a process that stops between the two leaves the snapshot behind the log, never
+ * ahead of it, and a load folds the events it missed back in.
  *
- * **Reads.** A load reads the snapshot cache in one row. A resuming client's events come from
+ * **Reads.** A load reads the snapshot cache in one row, plus any events written after it. A resuming client's events come from
  * `events` after the user's pending batch is written, so a reconnect never misses an event this
  * process has not written yet.
  * @module
@@ -32,7 +35,7 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import type { SessionKey, SessionStore, SessionStoreEntry } from '@anthropic-ai/claude-agent-sdk';
 import { z } from 'zod';
-import type { AwaEvent, Invoice, WorkspaceSnapshot } from '@awa/core';
+import { applyEvent, type AwaEvent, type Invoice, type WorkspaceSnapshot } from '@awa/core';
 import { messageOf } from '../errors.ts';
 import { isAwaEvent, isRecord, isSnapshot } from './guards.ts';
 import type { AgentSession, ControlStore, TaskKind } from './types.ts';
@@ -89,13 +92,18 @@ export class SupabaseStore implements ControlStore {
    * @param secretKey The service-role (secret) key; it bypasses row-level security, so it never
    *   leaves the control plane.
    * @param log Where write failures are reported.
+   * @param fetchImpl The HTTP client, which a test replaces.
    */
   constructor(
     url: string,
     secretKey: string,
     private readonly log: StoreLog,
+    fetchImpl?: typeof fetch,
   ) {
-    this.db = createClient(url, secretKey, { auth: { persistSession: false, autoRefreshToken: false } });
+    this.db = createClient(url, secretKey, {
+      auth: { persistSession: false, autoRefreshToken: false },
+      global: fetchImpl ? { fetch: fetchImpl } : undefined,
+    });
   }
 
   // Store
@@ -106,7 +114,12 @@ export class SupabaseStore implements ControlStore {
     const row: unknown = data;
     if (!isRecord(row)) return null;
     if (!isSnapshot(row.snapshot)) throw new Error(`load workspace: the stored snapshot of ${userId} is not a workspace`);
-    return row.snapshot;
+    // A process that stopped between a batch's events and its snapshot left the snapshot behind
+    // the log; the log is the record, so the snapshot catches up by folding what it missed.
+    let snapshot = row.snapshot;
+    const missed = await this.readEvents(userId, snapshot.seq ?? 0);
+    for (const e of missed) snapshot = { ...applyEvent(snapshot, e), seq: e.seq };
+    return snapshot;
   }
 
   async create(snapshot: WorkspaceSnapshot): Promise<void> {
@@ -150,6 +163,11 @@ export class SupabaseStore implements ControlStore {
 
   async eventsSince(userId: string, seq: number): Promise<AwaEvent[]> {
     await this.drain(userId);
+    return this.readEvents(userId, seq);
+  }
+
+  /** The stored events of a user after `seq`, oldest first. */
+  private async readEvents(userId: string, seq: number): Promise<AwaEvent[]> {
     const { data, error } = await this.db
       .from('events')
       .select('body')

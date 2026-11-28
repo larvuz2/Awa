@@ -96,13 +96,21 @@ function sameSecret(given: string | undefined, expected: string): boolean {
 export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
   const { engine, auth, billing } = deps;
   // Streams never go idle, so a shutdown closes every connection rather than wait on them; browsers reconnect with Last-Event-ID.
-  const options = { trustProxy: true, forceCloseConnections: true } as const;
+  const options = { trustProxy: true, forceCloseConnections: true, disableRequestLogging: true } as const;
   const app = deps.logger ? Fastify({ ...options, loggerInstance: deps.logger }) : Fastify({ ...options, logger: false });
   const heartbeatMs = deps.heartbeatMs ?? HEARTBEAT_MS;
   /** Open event streams, ended when the server closes. */
   const streams = new Set<() => void>();
   app.addHook('preClose', async () => {
     for (const end of [...streams]) end();
+  });
+
+  // Requests are logged by path only: the event stream's token travels in its query string.
+  app.addHook('onResponse', async (request, reply) => {
+    request.log.info(
+      { method: request.method, path: request.url.split('?')[0], status: reply.statusCode, ms: Math.round(reply.elapsedTime) },
+      'request',
+    );
   });
 
   await app.register(cors, {

@@ -21,8 +21,8 @@ if (existsSync('.env')) process.loadEnvFile('.env');
 const config = loadConfig(process.env);
 const logger = pino({
   level: config.logLevel,
-  // Tokens and keys never reach the log, even if a header is logged.
-  redact: ['req.headers.authorization', 'req.headers["stripe-signature"]', 'req.headers["x-cron-secret"]', 'req.query.token'],
+  // Tokens and keys never reach the log, even if a request's headers are logged.
+  redact: ['req.headers.authorization', 'req.headers["stripe-signature"]', 'req.headers["x-cron-secret"]'],
 });
 const log: Log = {
   info: (msg) => logger.info(msg),

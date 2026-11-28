@@ -8,6 +8,11 @@
  * The control plane put together: store, runtime, engine, auth, billing, scheduler, and server,
  * from one {@link Config}. `main.ts` runs it; the tests build it with a memory store and the
  * scripted runtime, or with parts of their own.
+ *
+ * One process owns its users. The engine keeps each loaded workspace in memory and runs its turns
+ * there, and nothing tells a second process about an event the first emitted, so the service runs
+ * as one instance (Cloud Run `--max-instances 1`). The store's job claims and the snapshot's
+ * recovery from the event log are what make a restart, or a brief overlap during a deploy, safe.
  * @module
  */
 import Stripe from 'stripe';

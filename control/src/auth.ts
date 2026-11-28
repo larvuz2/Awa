@@ -64,18 +64,19 @@ export class SupabaseAuthenticator implements Authenticator {
   readonly mode = 'supabase' as const;
   private readonly client: SupabaseClient;
   private readonly cache = new Map<string, { user: AuthUser; until: number }>();
+  private readonly now: () => number;
 
   /**
    * @param url The project's URL.
    * @param secretKey The service-role (secret) key.
-   * @param now The clock, for tests.
+   * @param opts `now`: the clock; `fetch`: the HTTP client; both for tests.
    */
-  constructor(
-    url: string,
-    secretKey: string,
-    private readonly now: () => number = Date.now,
-  ) {
-    this.client = createClient(url, secretKey, { auth: { persistSession: false, autoRefreshToken: false } });
+  constructor(url: string, secretKey: string, opts: { now?: () => number; fetch?: typeof fetch } = {}) {
+    this.now = opts.now ?? Date.now;
+    this.client = createClient(url, secretKey, {
+      auth: { persistSession: false, autoRefreshToken: false },
+      global: opts.fetch ? { fetch: opts.fetch } : undefined,
+    });
   }
 
   async verify(token: string | undefined): Promise<AuthUser | null> {

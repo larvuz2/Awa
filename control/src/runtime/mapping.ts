@@ -53,7 +53,7 @@ const SUBAGENT_TOOLS = new Set(['Agent', 'Task']);
 export const AWA_TOOL_PREFIX = 'mcp__awa__';
 
 /** AWA tools that move or commit capital, which show the agent as executing. */
-const EXECUTING = /^(propose|approve|execute|allocate|release|rebalance|retire|withdraw|transfer)/;
+const EXECUTING = /^(propose|request_approval|approve|execute|allocate|release|rebalance|retire|withdraw|transfer)/;
 
 /** The built-in tools the agent has, how a call reads in the conversation, and what state it shows. */
 const BUILT_INS: Record<string, { label: string; state: AgentState; describe: (input: Record<string, unknown>) => string }> = {
