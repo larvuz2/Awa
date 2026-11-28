@@ -22,6 +22,11 @@
  * mind may publish (text, tool rows of its own tools, subagents, its state, errors), never a
  * ledger entry, decision, strategy, or treasury: those come only from tools and the engine.
  *
+ * Every method that changes money, a decision, the plan, the policy, or a connector resolves only
+ * once its events are persisted ({@link Engine.flush}), so a webhook that answers Stripe after
+ * `deposit` resolves has written the deposit. A runtime stopped mid-turn is still charged for what
+ * it spent when it throws a {@link TurnAbortedError}.
+ *
  * Pausing aborts the running turn's signal and holds new message turns until the user resumes;
  * scheduled and event wake-ups while paused are dropped rather than piled up. The paper market
  * ({@link tickMarket}) keeps settling what is already deployed, as a real market would.
@@ -49,6 +54,7 @@ import {
   EngineError,
   decisionById,
   executeDecision,
+  goLive,
   parsePolicyPatch,
   putStrategy,
   refreshTreasury,
@@ -90,6 +96,8 @@ interface UserState {
   listeners: Set<(e: AwaEvent) => void>;
   /** The store writes, chained in `seq` order. */
   persisting: Promise<void>;
+  /** The first store write that failed since the last {@link Engine.flush}. */
+  persistFailure?: unknown;
   /** The turns, chained one at a time. */
   turns: Promise<void>;
   running?: { runId: string; messageId: string; controller: AbortController };
@@ -121,6 +129,13 @@ function abortError(): Error {
   const err = new Error('The turn was aborted');
   err.name = 'AbortError';
   return err;
+}
+
+/** The compute a thrown error says its turn spent ({@link TurnAbortedError}), else zero. */
+function costOf(err: unknown): number {
+  if (typeof err !== 'object' || err === null || !('costCents' in err)) return 0;
+  const c = err.costCents;
+  return typeof c === 'number' ? c : 0;
 }
 
 /** One line of text, at most `n` characters. */
@@ -226,7 +241,10 @@ export class Engine implements EngineApi, EngineTools {
     st.snap = next;
     st.persisting = st.persisting
       .then(() => this.store.persist(userId, event, next))
-      .catch((err: unknown) => this.onError(err, `persist ${event.type} #${event.seq}`));
+      .catch((err: unknown) => {
+        st.persistFailure ??= err;
+        this.onError(err, `persist ${event.type} #${event.seq}`);
+      });
     for (const listener of st.listeners) {
       try {
         listener(event);
@@ -318,6 +336,7 @@ export class Engine implements EngineApi, EngineTools {
       st.resumed = undefined;
       resumed?.resolve();
     }
+    await this.flush(userId);
     return paused;
   }
 
@@ -333,6 +352,7 @@ export class Engine implements EngineApi, EngineTools {
       const amount = result.amountCents ? ` (${formatUsd(result.amountCents)})` : '';
       void this.enqueue(st, 'approval', `The user approved “${result.title}”${amount}; it is executed. Decision ${result.id}.`, this.runtime);
     }
+    await this.flush(userId);
     return result;
   }
 
@@ -347,6 +367,7 @@ export class Engine implements EngineApi, EngineTools {
     this.emit(userId, { type: 'decision.updated', decision: next });
     const strategy = d.strategyId ? this.snapshot(userId).strategies.find((s) => s.id === d.strategyId) : undefined;
     if (strategy && strategy.status === 'awaiting_approval') putStrategy(env, { ...strategy, status: 'simulating' });
+    await this.flush(userId);
     return next;
   }
 
@@ -359,6 +380,7 @@ export class Engine implements EngineApi, EngineTools {
       ? { ...c, status: 'connected', connectedAt: c.connectedAt ?? this.now().toISOString() }
       : { ...c, status: 'available', connectedAt: undefined };
     this.emit(userId, { type: 'connector.updated', connector: next });
+    await this.flush(userId);
     return next;
   }
 
@@ -368,19 +390,38 @@ export class Engine implements EngineApi, EngineTools {
     const policy = { ...this.snapshot(userId).policy, ...clean };
     this.emit(userId, { type: 'policy.updated', policy });
     refreshTreasury(this.env(userId));
+    await this.flush(userId);
     return policy;
   }
 
-  async deposit(userId: string, amountCents: number, ref: string): Promise<void> {
+  async deposit(userId: string, amountCents: number, ref: string, opts: { live?: boolean } = {}): Promise<void> {
     await this.load(userId);
     if (!Number.isSafeInteger(amountCents) || amountCents <= 0) throw new EngineError('invalid', 'A deposit is a positive number of cents');
     const id = `dep_${ref}`;
-    if (this.snapshot(userId).ledger.some((e) => e.id === id)) return;
-    writeLedger(
-      this.env(userId),
-      { id, kind: 'deposit', amountCents, description: `Deposit of ${formatUsd(amountCents)}`, verified: true },
-      { point: true },
-    );
+    if (this.snapshot(userId).ledger.some((e) => e.id === id)) return this.flush(userId);
+    const env = this.env(userId);
+    const wentLive = opts.live === true && goLive(env);
+    writeLedger(env, { id, kind: 'deposit', amountCents, description: `Deposit of ${formatUsd(amountCents)}`, verified: true }, { point: true });
+    if (wentLive) {
+      const s = this.snapshot(userId);
+      this.emit(userId, {
+        type: 'message.created',
+        message: {
+          id: this.id('msg'),
+          at: this.now().toISOString(),
+          role: 'agent',
+          text:
+            `You're live. Your ${formatUsd(amountCents)} deposit is in the treasury, and from here every number is real money.\n\n` +
+            `I closed the paper strategies and retired the paper balance; their full history stays in the money log. ` +
+            `With real money, every move I propose waits for your approval, and ${Math.round(s.policy.protectedFraction * 100)}% of the treasury stays protected.`,
+          tools: [],
+          subagentIds: [],
+          decisionIds: [],
+          done: true,
+        },
+      });
+    }
+    await this.flush(userId);
   }
 
   async setPlan(userId: string, planId: PlanId, status: Subscription['status'], renewsAt?: string): Promise<void> {
@@ -397,6 +438,23 @@ export class Engine implements EngineApi, EngineTools {
         computeBudgetCents: plan.computeBudgetCents,
       },
     });
+    await this.flush(userId);
+  }
+
+  async flush(userId: string): Promise<void> {
+    const st = this.users.get(userId);
+    if (!st) return;
+    let chain: Promise<void>;
+    do {
+      chain = st.persisting;
+      await chain;
+    } while (chain !== st.persisting);
+    await this.store.flush?.(userId);
+    const failure = st.persistFailure;
+    if (failure !== undefined) {
+      st.persistFailure = undefined;
+      throw failure;
+    }
   }
 
   // Beyond the contract: what the control plane's scheduler, the demo, and the tests use.
@@ -457,7 +515,7 @@ export class Engine implements EngineApi, EngineTools {
       turns = st.turns;
       await turns;
     } while (turns !== st.turns);
-    await st.persisting;
+    await this.flush(userId);
   }
 
   /** Whether a turn is running for the user now. */
@@ -713,6 +771,7 @@ export class Engine implements EngineApi, EngineTools {
       const out = await runtime.run(turn, ctx);
       costCents = out.costCents;
     } catch (err) {
+      costCents = costOf(err);
       if (controller.signal.aborted) {
         const why = st.snap.paused ? 'Paused. I stopped here and will pick up when you resume me.' : 'I stopped: this turn ran past its time budget.';
         this.emit(userId, { type: 'message.delta', messageId, text: `${this.messageText(st, messageId) ? '\n\n' : ''}_${why}_` });

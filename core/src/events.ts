@@ -81,7 +81,8 @@ export function upsert<T extends { id: string }>(list: T[], item: T, prepend = f
  *
  * Pure, so a React reducer, the control plane's cache, and a test can all use it. Newest-first
  * lists (ledger, decisions, library) take new items at the front; the conversation and the
- * subagents keep their order of creation.
+ * subagents keep their order of creation. A `treasury.updated` whose treasury changes mode is how
+ * a workspace goes live; it starts the equity curve afresh.
  *
  * @param s The snapshot, not modified.
  * @param e The event.
@@ -130,8 +131,11 @@ export function applyEvent(s: WorkspaceSnapshot, e: AwaEventBody): WorkspaceSnap
       return { ...s, strategies: upsert(s.strategies, e.strategy) };
     case 'ledger.entry':
       return { ...s, ledger: upsert(s.ledger, e.entry, true) };
-    case 'treasury.updated':
-      return { ...s, treasury: e.treasury, equity: e.point ? [...s.equity, e.point] : s.equity };
+    case 'treasury.updated': {
+      // A change of mode (paper to live) starts a fresh equity series: the two are not one curve.
+      const base = e.treasury.mode === s.treasury.mode ? s.equity : [];
+      return { ...s, treasury: e.treasury, equity: e.point ? [...base, e.point] : base };
+    }
     case 'library.added':
       return { ...s, library: upsert(s.library, e.item, true) };
     case 'connector.updated':

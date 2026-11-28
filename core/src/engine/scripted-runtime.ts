@@ -25,12 +25,13 @@
  *
  * `speed` scales every pause: 1 paces a turn like a person reading along (a cycle takes about
  * twenty seconds), 0 runs it instantly for tests. Every pause respects the turn's abort signal, so
- * pausing the agent stops it mid-sentence.
+ * pausing the agent stops it mid-sentence; the turn then throws a {@link TurnAbortedError} with what
+ * it had spent.
  * @module
  */
 import { formatUsd } from '../treasury.ts';
 import type { Decision, Strategy, SubagentRole, Subagent, WorkspaceSnapshot } from '../types.ts';
-import type { AgentRuntime, ToolResult, Turn, TurnContext } from './contract.ts';
+import { TurnAbortedError, type AgentRuntime, type ToolResult, type Turn, type TurnContext } from './contract.ts';
 import { OPPORTUNITIES, matchScore, opportunityByName, type Opportunity } from './opportunities.ts';
 import { createRng, type Rng } from './rng.ts';
 import { verifiedPnl } from './tools.ts';
@@ -271,12 +272,17 @@ export class ScriptedRuntime implements AgentRuntime {
 
   async run(turn: Turn, ctx: TurnContext): Promise<{ costCents: number }> {
     const p = new Performance(turn, ctx, this.rng, this.speed);
-    if (turn.reason === 'schedule' || turn.reason === 'event') {
-      await this.cycle(p, turn.reason === 'event' ? 'event' : 'schedule');
-    } else if (turn.reason === 'approval') {
-      await this.afterApproval(p, turn.prompt);
-    } else {
-      await this.answer(p, turn.prompt);
+    try {
+      if (turn.reason === 'schedule' || turn.reason === 'event') {
+        await this.cycle(p, turn.reason === 'event' ? 'event' : 'schedule');
+      } else if (turn.reason === 'approval') {
+        await this.afterApproval(p, turn.prompt);
+      } else {
+        await this.answer(p, turn.prompt);
+      }
+    } catch (err) {
+      if (ctx.signal.aborted) throw new TurnAbortedError(p.cost());
+      throw err;
     }
     return { costCents: p.cost() };
   }

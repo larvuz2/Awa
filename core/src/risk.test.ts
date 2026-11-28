@@ -22,7 +22,7 @@ function treasury(extra: { allocated?: number; today?: number; compute?: number 
     ...(extra.today ? [{ id: 't', at: '2026-11-28T09:00:00Z', kind: extra.today > 0 ? ('income' as const) : ('loss' as const), amountCents: extra.today, description: '', verified: true }] : []),
     ...(extra.compute ? [{ id: 'c', at: '2026-11-28T09:00:00Z', kind: 'compute' as const, amountCents: -extra.compute, description: '', verified: true }] : []),
   ];
-  return deriveTreasury(ledger, DEFAULT_POLICY, mode, NOW);
+  return deriveTreasury(ledger.map((e) => ({ ...e, mode })), DEFAULT_POLICY, mode, NOW);
 }
 
 function allocate(amountCents: number, more: Partial<Proposal> = {}): Proposal {

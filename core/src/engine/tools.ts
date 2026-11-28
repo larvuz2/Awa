@@ -64,14 +64,15 @@ function deployable(s: WorkspaceSnapshot): number {
   return s.treasury.totalCents - Math.round(s.treasury.totalCents * s.policy.protectedFraction);
 }
 
-/** Verified results only, from the ledger: what the agent may call earned. */
+/** Verified results only, from the ledger (live entries only, once live): what the agent may call earned. */
 export function verifiedPnl(s: WorkspaceSnapshot): { incomeCents: number; lossCents: number; computeCents: number; netCents: number; settlements: number } {
   let income = 0;
   let loss = 0;
   let compute = 0;
   let settlements = 0;
+  const live = s.treasury.mode === 'live';
   for (const e of s.ledger) {
-    if (!e.verified) continue;
+    if (!e.verified || (live && e.mode !== 'live')) continue;
     if (e.kind === 'income') {
       income += e.amountCents;
       settlements += 1;

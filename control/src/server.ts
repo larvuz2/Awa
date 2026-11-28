@@ -31,7 +31,7 @@ import { timingSafeEqual } from 'node:crypto';
 import cors from '@fastify/cors';
 import Fastify, { type FastifyBaseLogger, type FastifyInstance, type FastifyReply, type FastifyRequest } from 'fastify';
 import { z } from 'zod';
-import { EngineError, ROUTES, policyPatchSchema, type AwaEvent, type EngineApi, type ErrorResponse } from '@awa/core';
+import { CRON_SECRET_HEADER, EngineError, ROUTES, policyPatchSchema, type AwaEvent, type EngineApi, type ErrorResponse, type HealthResponse } from '@awa/core';
 import { bearer, type AuthUser, type Authenticator } from './auth.ts';
 import type { Billing } from './billing.ts';
 import type { Mode } from './config.ts';
@@ -152,7 +152,7 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
     return { id: user.id, profile: s.profile, subscription: s.subscription };
   }
 
-  app.get(ROUTES.health, async () => ({
+  app.get(ROUTES.health, async (): Promise<HealthResponse> => ({
     ok: true,
     mode: { runtime: deps.mode.runtime, store: deps.mode.store, billing: deps.mode.billing },
   }));
@@ -285,9 +285,9 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
     });
   });
 
-  app.post('/v1/internal/cron', async (request) => {
+  app.post(ROUTES.cron, async (request) => {
     if (!deps.cronSecret) throw new HttpError(404, 'Not found');
-    const header = request.headers['x-cron-secret'];
+    const header = request.headers[CRON_SECRET_HEADER];
     const given = bearer(request.headers.authorization) ?? (Array.isArray(header) ? header[0] : header);
     if (!sameSecret(given, deps.cronSecret)) throw new HttpError(401, 'Wrong cron secret.');
     return deps.scheduler.runOnce();

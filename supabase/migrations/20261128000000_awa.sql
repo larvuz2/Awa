@@ -70,6 +70,8 @@ create table public.ledger_entries (
   decision_id text,
   run_id text,
   verified boolean not null,
+  -- Which treasury the entry belongs to; a live treasury folds only its live entries.
+  mode text not null default 'paper' check (mode in ('paper', 'live')),
   inserted_at timestamptz not null default now(),
   primary key (user_id, id)
 );

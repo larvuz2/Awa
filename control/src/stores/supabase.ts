@@ -549,6 +549,7 @@ function ledgerRow(userId: string, e: Snapshot['ledger'][number]): Record<string
     decision_id: e.decisionId ?? null,
     run_id: e.runId ?? null,
     verified: e.verified,
+    mode: e.mode ?? 'paper',
   };
 }
 

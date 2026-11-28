@@ -541,3 +541,116 @@ describe('account operations', () => {
     expect(engine.snapshot('u').policy.protectedFraction).toBe(0.5);
   });
 });
+
+describe('going live', () => {
+  test('the first real deposit after paper history retires the paper book and starts the live treasury at the deposit', async () => {
+    const { engine, advance } = make();
+    await engine.workspace('u');
+    const a = await withStrategy(engine, 'u');
+    await propose(engine, 'u', a, 4_000);
+    const b = await withStrategy(engine, 'u', { name: 'Waiting one' });
+    const pending = await propose(engine, 'u', b, 8_000, 2_000);
+    for (let i = 0; i < 200; i++) {
+      advance(60_000);
+      await engine.tick('u');
+    }
+    const paper = engine.snapshot('u');
+    expect(paper.treasury.netPnlCents).not.toBe(0);
+    const paperLedger = paper.ledger.length;
+
+    await engine.deposit('u', 25_000, 'cs_live_1', { live: true });
+    const s = engine.snapshot('u');
+    const now = new Date(T0 + 200 * 60_000);
+    expect(s.treasury).toMatchObject({ mode: 'live', totalCents: 25_000, contributedCents: 25_000, netPnlCents: 0, deployedCents: 0 });
+    expectReconciled(s, now);
+    expect(s.ledger.length).toBeGreaterThan(paperLedger);
+    expect(s.ledger.slice(-paperLedger).map((e) => e.id)).toEqual(paper.ledger.map((e) => e.id));
+    expect(s.ledger.find((e) => e.kind === 'withdrawal')?.amountCents).toBe(-paper.treasury.totalCents);
+    expect(s.ledger[0]).toMatchObject({ id: 'dep_cs_live_1', kind: 'deposit', mode: 'live' });
+    expect(deriveTreasury(s.ledger, s.policy, 'paper', now).totalCents).toBe(25_000);
+    expect(s.strategies.find((x) => x.id === a)).toMatchObject({ status: 'retired', allocatedCents: 0 });
+    expect(s.strategies.find((x) => x.id === b)?.status).toBe('simulating');
+    expect(s.decisions.find((d) => d.id === pending.id)?.status).toBe('rejected');
+    expect(s.equity).toEqual([{ at: now.toISOString(), totalCents: 25_000 }]);
+    expect(s.messages.at(-1)?.text).toMatch(/You're live/);
+
+    await engine.deposit('u', 25_000, 'cs_live_1', { live: true });
+    expect(engine.snapshot('u').treasury.totalCents).toBe(25_000);
+    await engine.deposit('u', 5_000, 'cs_live_2', { live: true });
+    expect(engine.snapshot('u').treasury.totalCents).toBe(30_000);
+    expect(engine.snapshot('u').ledger.filter((e) => e.kind === 'withdrawal')).toHaveLength(1);
+  });
+
+  test('every move of live money waits for the user, however small', async () => {
+    const { engine } = make();
+    await engine.deposit('u', 50_000, 'cs_1', { live: true });
+    const id = await withStrategy(engine, 'u');
+    const d = await propose(engine, 'u', id, 1_000, 500);
+    expect(d.status).toBe('awaiting_approval');
+    expect((await engine.approve('u', d.id)).status).toBe('executed');
+    const s = engine.snapshot('u');
+    expect(s.ledger[0]?.mode).toBe('live');
+    expectReconciled(s);
+  });
+
+  test('a deposit without the live flag stays paper', async () => {
+    const { engine } = make();
+    await engine.deposit('u', 5_000, 'paper_topup');
+    expect(engine.snapshot('u').treasury).toMatchObject({ mode: 'paper', totalCents: 105_000 });
+  });
+});
+
+describe('durability', () => {
+  /** A store whose writes take a while and whose own buffer is flushed separately. */
+  class SlowStore extends MemoryStore {
+    written = 0;
+    flushed = 0;
+    fail = false;
+    override async persist(userId: string, event: AwaEvent, next: WorkspaceSnapshot): Promise<void> {
+      await new Promise((r) => setTimeout(r, 2));
+      if (this.fail) throw new Error('database away');
+      this.written += 1;
+      return super.persist(userId, event, next);
+    }
+    async flush(): Promise<void> {
+      this.flushed += 1;
+    }
+  }
+
+  test('money-moving calls resolve only once their events are written and the store is flushed', async () => {
+    const store = new SlowStore();
+    const { engine } = make(new ScriptedRuntime({ speed: 0 }), store);
+    await engine.workspace('u');
+    await engine.deposit('u', 2_500, 'pi_1');
+    expect(store.written).toBe(engine.snapshot('u').seq);
+    expect(store.flushed).toBeGreaterThan(0);
+    await engine.updatePolicy('u', { autoApproveLimitCents: 1_000 });
+    expect(store.written).toBe(engine.snapshot('u').seq);
+    await engine.setPlan('u', 'pro', 'active');
+    expect(store.written).toBe(engine.snapshot('u').seq);
+    await engine.setConnector('u', 'stripe', true);
+    expect(store.written).toBe(engine.snapshot('u').seq);
+  });
+
+  test('a failed write makes the money-moving call reject, so a webhook is retried', async () => {
+    const store = new SlowStore();
+    const { engine } = make(new ScriptedRuntime({ speed: 0 }), store);
+    await engine.workspace('u');
+    store.fail = true;
+    await expect(engine.deposit('u', 2_500, 'pi_2')).rejects.toThrow('database away');
+    store.fail = false;
+    await expect(engine.flush('u')).resolves.toBeUndefined();
+  });
+
+  test('a turn stopped by a pause is still charged for the compute it spent', async () => {
+    const { engine } = make(new ScriptedRuntime({ speed: 1 }));
+    await engine.workspace('u');
+    const turn = engine.runTurn('u', 'schedule', 'wake');
+    await new Promise((r) => setTimeout(r, 120));
+    await engine.setPaused('u', true);
+    await turn;
+    const compute = engine.snapshot('u').ledger.filter((e) => e.kind === 'compute');
+    expect(compute).toHaveLength(1);
+    expect(compute[0].amountCents).toBeLessThanOrEqual(-2);
+  }, 10_000);
+});

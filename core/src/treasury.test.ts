@@ -71,6 +71,13 @@ describe('deriveTreasury', () => {
   test('the mode is carried through', () => {
     expect(deriveTreasury([], { protectedFraction: 0.4 }, 'live', NOW).mode).toBe('live');
   });
+
+  test('a live treasury folds only live entries, so paper results never count as real money', () => {
+    const ledger = [entry('deposit', 100_000), entry('income', 4_000), entry('withdrawal', -104_000), { ...entry('deposit', 25_000), mode: 'live' as const }, { ...entry('income', 120), mode: 'live' as const }];
+    const live = deriveTreasury(ledger, { protectedFraction: 0 }, 'live', NOW);
+    expect(live).toMatchObject({ contributedCents: 25_000, netPnlCents: 120, todayPnlCents: 120, totalCents: 25_120 });
+    expect(deriveTreasury(ledger.slice(0, 3), { protectedFraction: 0 }, 'paper', NOW).totalCents).toBe(0);
+  });
 });
 
 describe('formatUsd and parseUsd', () => {

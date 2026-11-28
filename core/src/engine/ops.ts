@@ -125,6 +125,9 @@ export function refreshTreasury(env: OpsEnv, point = false): Treasury {
 /**
  * Appends one immutable entry to the money log and republishes the treasury.
  *
+ * An entry written while the treasury is live is tagged `mode: 'live'`, which is what the live
+ * fold counts.
+ *
  * @param entry The entry without its time; the id is assigned unless given (a deposit's id comes
  *   from the payment provider's reference, which makes a retried webhook a no-op).
  * @param opts `point` to add an equity point; `quiet` to skip the treasury update (a caller that
@@ -138,7 +141,8 @@ export function writeLedger(
   opts: { point?: boolean; quiet?: boolean } = {},
 ): LedgerEntry {
   if (!Number.isSafeInteger(entry.amountCents)) throw new EngineError('invalid', 'Ledger amounts are integer cents');
-  const full: LedgerEntry = { ...entry, id: entry.id ?? env.id('led'), at: env.now().toISOString() };
+  const live = snap(env).treasury.mode === 'live';
+  const full: LedgerEntry = { ...entry, id: entry.id ?? env.id('led'), at: env.now().toISOString(), ...(live ? { mode: 'live' as const } : {}) };
   emit(env, { type: 'ledger.entry', entry: full });
   if (!opts.quiet) refreshTreasury(env, opts.point);
   return full;
@@ -399,4 +403,52 @@ export function releaseStrategy(
     writeLedger(env, { kind: 'release', amountCents: amount, description, strategyId: st.id, decisionId, verified: true });
   }
   return putStrategy(env, { ...st, status, allocatedCents: st.allocatedCents - amount });
+}
+
+/**
+ * Takes a paper workspace live, ahead of its first real deposit.
+ *
+ * Paper capital must never mix with real money, and the paper record must survive: so every
+ * strategy holding paper capital is released and retired, a pending paper allocation is rejected
+ * (its approval would otherwise move real money on paper evidence) and its strategy goes back to
+ * simulation, and what is left of the paper balance is retired with one `withdrawal` entry, which
+ * leaves the paper fold at zero. Then a `treasury.updated` in `live` mode flips the treasury, which
+ * also starts a fresh equity curve. Research, decisions, and the library are kept as they are.
+ *
+ * @returns Whether the workspace went live now (false when it already was).
+ */
+export function goLive(env: OpsEnv): boolean {
+  const s0 = snap(env);
+  if (s0.treasury.mode === 'live') return false;
+  const at = env.now().toISOString();
+  for (const d of s0.decisions) {
+    if (d.status !== 'awaiting_approval' || !d.amountCents) continue;
+    emit(env, {
+      type: 'decision.updated',
+      decision: { ...d, status: 'rejected', resolvedAt: at, rationale: `${d.rationale} Withdrawn: the treasury went live, and paper sizing does not carry over.` },
+    });
+    const st = d.strategyId ? snap(env).strategies.find((x) => x.id === d.strategyId) : undefined;
+    if (st && st.status === 'awaiting_approval') putStrategy(env, { ...st, status: 'simulating' });
+  }
+  for (const st of snap(env).strategies) {
+    if (st.status === 'active' || st.status === 'paused' || st.allocatedCents > 0) {
+      releaseStrategy(env, st, 'retired', `Released ${st.name}: paper strategy closed on going live`);
+    }
+  }
+  const paper = snap(env);
+  if (paper.treasury.totalCents !== 0) {
+    writeLedger(
+      env,
+      {
+        kind: 'withdrawal',
+        amountCents: -paper.treasury.totalCents,
+        description: `Paper capital retired — going live (${formatUsd(paper.treasury.totalCents)} simulated)`,
+        verified: true,
+      },
+      { quiet: true },
+    );
+  }
+  const s = snap(env);
+  emit(env, { type: 'treasury.updated', treasury: deriveTreasury(s.ledger, s.policy, 'live', env.now()) });
+  return true;
 }

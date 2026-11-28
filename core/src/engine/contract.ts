@@ -40,6 +40,11 @@ export interface Store {
   persist(userId: string, event: AwaEvent, next: WorkspaceSnapshot): Promise<void>;
   /** The user's events after `seq`, for a client resuming its stream; empty where not kept. */
   eventsSince(userId: string, seq: number): Promise<AwaEvent[]>;
+  /**
+   * Writes whatever the store buffers, for {@link EngineApi.flush}. Optional: a store whose
+   * `persist` resolves only once written needs none.
+   */
+  flush?(userId: string): Promise<void>;
 }
 
 /** Why a turn runs. */
@@ -90,11 +95,29 @@ export interface AgentRuntime {
   /**
    * Runs a turn to its end, writing into `turn.messageId` through `ctx.emit` and acting through
    * `ctx.call`. The engine marks the message done, settles compute cost, and returns the agent to
-   * idle afterwards, whether this resolves or throws.
+   * idle afterwards, whether this resolves or throws. A runtime stopped by `ctx.signal` throws a
+   * {@link TurnAbortedError} with what it spent, which the engine charges like a finished turn.
    *
    * @returns The compute the turn cost, in cents, as the runtime measured it.
    */
   run(turn: Turn, ctx: TurnContext): Promise<{ costCents: number }>;
+}
+
+/**
+ * What a runtime throws when its turn's signal aborts, carrying the compute it spent before it
+ * stopped, so a paused or timed-out turn is still charged for what it used.
+ *
+ * The engine charges `costCents` from any thrown error that carries one; this class is the way to
+ * carry it.
+ */
+export class TurnAbortedError extends Error {
+  readonly costCents: number;
+
+  constructor(costCents: number, message = 'The turn was aborted') {
+    super(message);
+    this.name = 'AbortError';
+    this.costCents = costCents;
+  }
 }
 
 /** A tool's result as the agent reads it. */
@@ -151,8 +174,30 @@ export interface EngineApi {
   reject(userId: string, decisionId: string): Promise<WorkspaceSnapshot['decisions'][number]>;
   setConnector(userId: string, connectorId: string, connected: boolean): Promise<WorkspaceSnapshot['connectors'][number]>;
   updatePolicy(userId: string, patch: Partial<WorkspaceSnapshot['policy']>): Promise<WorkspaceSnapshot['policy']>;
-  /** Records money the user put in, confirmed by the payment provider (`ref` is its id). */
-  deposit(userId: string, amountCents: number, ref: string): Promise<void>;
+  /**
+   * Records money the user put in, confirmed by the payment provider (`ref` is its id; a second
+   * call with the same `ref` changes nothing).
+   *
+   * `live` marks real money. The first live deposit into a paper workspace takes it live: the paper
+   * strategies are released and retired, pending paper allocations are rejected, the remaining paper
+   * balance is retired with a `withdrawal` entry, the treasury's mode becomes `live` (which starts
+   * a fresh equity curve), and then the deposit is credited, so the live total is exactly the
+   * deposit. The paper history stays in the ledger.
+   */
+  deposit(userId: string, amountCents: number, ref: string, opts?: { live?: boolean }): Promise<void>;
   /** Records the user's plan after a subscription changes. */
   setPlan(userId: string, planId: PlanId, status: WorkspaceSnapshot['subscription']['status'], renewsAt?: string): Promise<void>;
+  /**
+   * Resolves once every event of the user so far is persisted, including the store's own buffer
+   * where it has one; rejects with the store's error if a write failed since the last flush.
+   * Every method above that changes money, a decision, the plan, the policy, or a connector
+   * flushes before it resolves.
+   */
+  flush(userId: string): Promise<void>;
+  /** Resolves once the user's queued turns are done and persisted. */
+  idle(userId: string): Promise<void>;
+  /** Whether a turn is running for the user now. */
+  busy(userId: string): boolean;
+  /** When the agent asked to be woken next, the earliest pending scheduled task, if any. */
+  nextWakeAt(userId: string): string | undefined;
 }

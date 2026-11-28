@@ -74,7 +74,7 @@ function subscription(status: string, lookupKey: string): Record<string, unknown
 }
 
 describe('the Stripe webhook', () => {
-  test('a paid deposit credits the amount Stripe collected, once, however often it is delivered', async () => {
+  test('a paid deposit takes the treasury live and credits the amount Stripe collected, once, however often it is delivered', async () => {
     const p = await billingPlane();
     const before = p.engine.snapshot('local').treasury.totalCents;
     const event = { id: 'evt_dep_1', type: 'checkout.session.completed', data: { object: depositSession() } };
@@ -86,7 +86,8 @@ describe('the Stripe webhook', () => {
     expect(again.statusCode).toBe(200);
 
     const s = p.engine.snapshot('local');
-    expect(s.treasury.totalCents).toBe(before + 2_500);
+    expect(before).toBeGreaterThan(0);
+    expect(s.treasury).toMatchObject({ mode: 'live', totalCents: 2_500, contributedCents: 2_500 });
     const deposits = s.ledger.filter((e) => e.kind === 'deposit' && e.id === 'dep_cs_test_deposit_1');
     expect(deposits).toHaveLength(1);
     expect(deposits[0]?.verified).toBe(true);
@@ -100,7 +101,7 @@ describe('the Stripe webhook', () => {
     await deliver(p, { id: 'evt_a', type: 'checkout.session.completed', data: { object: depositSession({ payment_status: 'unpaid' }) } });
     expect(p.engine.snapshot('local').treasury.totalCents).toBe(before);
     await deliver(p, { id: 'evt_b', type: 'checkout.session.async_payment_succeeded', data: { object: depositSession() } });
-    expect(p.engine.snapshot('local').treasury.totalCents).toBe(before + 2_500);
+    expect(p.engine.snapshot('local').treasury).toMatchObject({ mode: 'live', totalCents: 2_500 });
   });
 
   test('a deposit in another currency is ignored', async () => {

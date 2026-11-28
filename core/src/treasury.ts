@@ -12,6 +12,10 @@
  * deployed and `release` moves it back, both leaving the total alone; income, losses, expenses,
  * compute, deposits, and withdrawals change the total. The protected reserve is a share of the
  * total the risk policy sets aside from available cash, not an account of its own.
+ *
+ * A live treasury folds only the entries written in live mode (`mode: 'live'`): the paper history
+ * stays in the ledger, immutable, but paper results are never counted as real money. A paper
+ * treasury folds every entry, which are all paper.
  * @module
  */
 import type { Cents, LedgerEntry, RiskPolicy, Treasury, TreasuryMode } from './types.ts';
@@ -24,7 +28,7 @@ const PNL_KINDS = new Set(['income', 'loss', 'expense', 'compute']);
  *
  * @param ledger Every entry, in any order.
  * @param policy The policy whose protected share is set aside.
- * @param mode Paper or live.
+ * @param mode Paper or live; a live treasury counts only live entries.
  * @param now The current time, which decides what "today" is.
  * @returns The balances.
  */
@@ -42,6 +46,7 @@ export function deriveTreasury(
   let today = 0;
   let compute = 0;
   for (const e of ledger) {
+    if (mode === 'live' && e.mode !== 'live') continue;
     switch (e.kind) {
       case 'deposit':
       case 'withdrawal':

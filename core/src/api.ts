@@ -27,6 +27,11 @@
  * | POST | `/v1/billing/deposit` | {@link DepositBody} | {@link RedirectResponse} |
  * | POST | `/v1/billing/portal` | | {@link RedirectResponse} |
  * | POST | `/v1/stripe/webhook` | Stripe's signed event | `{ received }` |
+ * | POST | `/v1/internal/cron` | | the scheduler's run summary |
+ *
+ * The health check answers {@link HealthResponse}. The cron route is for Google Cloud Scheduler: it
+ * takes the deployment's `AWA_CRON_SECRET` as the `x-cron-secret` header (or as a bearer token)
+ * instead of a user's token, and does not exist on a deployment without the secret.
  * @module
  */
 import type { PlanId } from './types.ts';
@@ -49,7 +54,21 @@ export const ROUTES = {
   deposit: '/v1/billing/deposit',
   portal: '/v1/billing/portal',
   stripeWebhook: '/v1/stripe/webhook',
+  cron: '/v1/internal/cron',
 } as const;
+
+/** The header the cron route reads its shared secret from. */
+export const CRON_SECRET_HEADER = 'x-cron-secret';
+
+/** What the health check answers: whether the control plane is up, and which integrations it runs. */
+export interface HealthResponse {
+  ok: true;
+  mode: {
+    runtime: 'claude-agent-sdk' | 'scripted';
+    store: 'supabase' | 'file' | 'memory';
+    billing: 'stripe' | 'disabled';
+  };
+}
 
 /** A message from the user to their agent. */
 export interface SendMessageBody {

@@ -242,7 +242,7 @@ export class Billing {
         this.opts.log.warn(`billing: deposit session ${session.id} has no usable USD amount; ignored`);
         return;
       }
-      await this.opts.engine.deposit(userId, amount, session.id);
+      await this.opts.engine.deposit(userId, amount, session.id, { live: true });
       await this.opts.store.recordInvoice(userId, {
         id: session.id,
         at: new Date(session.created * 1000).toISOString(),

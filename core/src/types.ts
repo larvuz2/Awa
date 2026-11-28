@@ -100,6 +100,11 @@ export interface LedgerEntry {
   runId?: string;
   /** True once the amount is confirmed by a connector or the paper engine, not by the agent's word. */
   verified: boolean;
+  /**
+   * The treasury mode the entry was written in; absent means paper. A live treasury's balances
+   * fold only its live entries, so paper results never count as real money.
+   */
+  mode?: TreasuryMode;
 }
 
 /** A broad family of strategy; open-ended, the agent may name new ones. */

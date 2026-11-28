@@ -60,7 +60,7 @@ import {
   type Options,
   type SyncHookJSONOutput,
 } from '@anthropic-ai/claude-agent-sdk';
-import { formatUsd, type AgentRuntime, type ToolDef, type Turn, type TurnContext, type WorkspaceSnapshot } from '@awa/core';
+import { TurnAbortedError, formatUsd, type AgentRuntime, type ToolDef, type Turn, type TurnContext, type WorkspaceSnapshot } from '@awa/core';
 import type { Config } from '../config.ts';
 import { messageOf } from '../errors.ts';
 import type { AgentSession, ControlStore } from '../stores/types.ts';
@@ -97,6 +97,22 @@ export interface ClaudeRuntimeOptions {
   /** The environment of this process, from which `PATH` and the passed variables are read. */
   env?: Readonly<Record<string, string | undefined>>;
   query?: QueryFn;
+}
+
+/**
+ * What a turn cost in cents, from the SDK's cumulative session cost less what the session had cost
+ * before this turn.
+ *
+ * A turn stopped by a pause before the SDK reported its result has no measured cost, and is
+ * charged nothing rather than a guess.
+ *
+ * @param outcome The SDK's result for the turn, if it gave one.
+ * @param prior The session the turn resumed, whose earlier cost is not this turn's.
+ */
+function spentCents(outcome: { totalCostUsd: number; sessionId: string } | undefined, prior: AgentSession | null): number {
+  if (!outcome) return 0;
+  const before = prior !== null && outcome.sessionId === prior.sessionId ? prior.costUsd : 0;
+  return Math.ceil(Math.max(0, outcome.totalCostUsd - before) * 100 - 1e-9);
 }
 
 /** One attempt at a turn: what the mapper saw, and whether to try again on a new session. */
@@ -143,11 +159,10 @@ export class ClaudeAgentRuntime implements AgentRuntime {
 
     const outcome = attempt.mapper.outcome;
     if (!outcome) return { costCents: 0 };
-    const sameSession = prior !== null && !attempt.retryFresh && outcome.sessionId === prior.sessionId;
-    const spentUsd = Math.max(0, outcome.totalCostUsd - (sameSession ? prior.costUsd : 0));
+    const costCents = spentCents(outcome, attempt.retryFresh ? null : prior);
     await this.opts.store.setAgentSession(turn.userId, { sessionId: outcome.sessionId, costUsd: outcome.totalCostUsd });
     if (outcome.isError) this.opts.log.warn(`agent: run ${turn.runId} ended as ${outcome.subtype}: ${clip(outcome.errors.join('; '), 300)}`);
-    return { costCents: Math.ceil(spentUsd * 100 - 1e-9) };
+    return { costCents };
   }
 
   /** Runs the SDK once for a turn. */
@@ -164,7 +179,7 @@ export class ClaudeAgentRuntime implements AgentRuntime {
         mapper.consume(message);
       }
     } catch (error) {
-      if (ctx.signal.aborted) throw error;
+      if (ctx.signal.aborted) throw new TurnAbortedError(spentCents(mapper.outcome, session), messageOf(error));
       if (session && !mapper.progressed && mentionsSession(messageOf(error))) return { mapper, retryFresh: true };
       // The SDK throws once more after yielding an error result; the result already said what happened.
       if (!mapper.outcome) throw error;
