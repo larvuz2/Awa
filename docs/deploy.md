@@ -75,16 +75,15 @@ account in production.)
 ### Build and deploy
 
 The image is built from the repository root, because the control plane imports `@awa/core` and `catalog.json`
-through the npm workspaces, and it reads the agent's constitution from `agent/`. `gcloud builds submit --tag` builds the
-`Dockerfile` at the root of the context: one that installs with `npx -y npm@11 ci`, runs `npm run build --workspace
-control`, and starts `node control/dist/main.js` with the repository's `agent/` folder kept beside `control/` (the
-default `AWA_AGENT_DIR` is resolved from the bundle's own location).
+through the npm workspaces, and it reads the agent's constitution from `agent/`. `control/cloudbuild.yaml` builds
+`control/Dockerfile` with the repository as its context: it installs with npm 11, bundles the control plane with
+esbuild, and starts `node control/dist/main.js` with `agent/` beside it.
 
 ```bash
 gcloud artifacts repositories create awa --repository-format=docker --location="$REGION"
 IMAGE="$REGION-docker.pkg.dev/$PROJECT/awa/control:$(git rev-parse --short HEAD)"
 
-gcloud builds submit --tag "$IMAGE" .
+gcloud builds submit --config control/cloudbuild.yaml --substitutions "_IMAGE=$IMAGE" .
 ```
 
 ```bash
@@ -93,6 +92,7 @@ gcloud run deploy awa-control \
   --region "$REGION" \
   --allow-unauthenticated \
   --min-instances 1 \
+  --max-instances 1 \
   --no-cpu-throttling \
   --memory 2Gi \
   --timeout 3600 \
