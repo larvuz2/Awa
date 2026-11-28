@@ -92,6 +92,33 @@ So in live mode every move of money waits for the user. In paper mode, moves up 
 own. The engine also puts a decision to the user when the agent asks for that, and always when the decision would
 change the policy.
 
+### YOLO mode and its stop loss
+
+`RiskPolicy.autopilot` (YOLO mode, off by default) waives the approval and nothing else: a move that passes every
+check executes at once, real money included, and the decision is marked `autopilot: true` so the interface and the
+agent's report say YOLO mode let it run. A failed check still blocks it, and an explicit request for the user or a
+policy change still waits.
+
+YOLO mode adds one check of its own, the stop loss. The treasury carries a high-water mark of the result,
+`peakPnlCents`, the best the running net result ever reached in time order (entries of the same instant taken
+together), and `drawdownCents = peakPnlCents − netPnlCents`. Both follow the result, not the total, so a deposit or a
+withdrawal never reads as a gain or a loss. The stop is
+
+```
+stopLossCents = round((contributedCents + peakPnlCents) × stopLossFraction)
+```
+
+While `drawdownCents ≥ stopLossCents`, every move is blocked. After each settlement of the paper market (and after a
+policy change), `enforceStopLoss` ([`engine/ops.ts`](../core/src/engine/ops.ts)) checks the same condition; when it
+holds, every strategy holding capital is released and paused, YOLO mode turns off, and one executed decision and one
+agent message report it. From then on, moves wait for the user again.
+
+Only the user turns YOLO mode on or changes its stop loss, through `PUT /v1/policy` (`userPolicyPatchSchema`). The
+agent's `request_approval` validates its `policyPatch` against `policyPatchSchema`, which has neither field, so an
+agent asking for YOLO mode is refused before any decision exists. The stop loss ranges from 1% to 90% and cannot be
+switched off. Going live (the first real deposit) turns YOLO mode off, so a yes given over paper money is asked
+again over real money.
+
 A decision is checked twice: when it is proposed, and again when it executes
 ([`engine/ops.ts`](../core/src/engine/ops.ts), `executeDecision`), against the treasury as it is at that moment. A
 decision approved an hour after it was proposed is held to the balances of now, and one that no longer passes is
@@ -107,6 +134,8 @@ A new account's policy (`DEFAULT_POLICY`) is conservative:
 | `dailyLossLimitCents` | $50 |
 | `monthlyComputeBudgetCents` | $30 |
 | `blockedCategories` | none |
+| `autopilot` | off: YOLO mode is the user's to turn on |
+| `stopLossFraction` | 15% below the peak, when YOLO mode is on |
 
 The user changes these in the app (`PUT /v1/policy`). The agent can only propose a change, as a decision that always
 waits for the user's approval.

@@ -69,6 +69,10 @@ export interface Treasury {
   todayPnlCents: Cents;
   /** Inference and compute spent by the agent this billing period. */
   computeSpentCents: Cents;
+  /** The highest {@link netPnlCents} has reached: the high-water mark the stop loss measures from. */
+  peakPnlCents: Cents;
+  /** How far the result has fallen from that peak; deposits and withdrawals never count. */
+  drawdownCents: Cents;
 }
 
 /** What kind of movement a ledger entry records. */
@@ -191,6 +195,8 @@ export interface Decision {
   checks: RiskCheck[];
   /** Whether the user has to approve before it executes. */
   requiresApproval: boolean;
+  /** True when it executed without the user only because YOLO mode was on. */
+  autopilot?: boolean;
   resolvedAt?: Iso;
   /** For a scheduled task (a `research` decision): when the agent asked to be woken. */
   scheduledFor?: Iso;
@@ -317,6 +323,16 @@ export interface RiskPolicy {
   monthlyComputeBudgetCents: Cents;
   /** Categories the user does not want the agent in. */
   blockedCategories: string[];
+  /**
+   * YOLO mode: moves that pass every risk check execute without the user's approval, real money
+   * included, and the agent reports each one. Only the user can turn it on; it is off by default.
+   */
+  autopilot: boolean;
+  /**
+   * The stop loss of YOLO mode, 0..1: when the result falls this share of the treasury's peak below
+   * its high-water mark, every strategy is sold back to cash and YOLO mode turns itself off.
+   */
+  stopLossFraction: number;
 }
 
 /** A plan's id. */

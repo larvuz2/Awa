@@ -114,6 +114,10 @@ screen.
   cannot argue its way past one.
 - **Real money needs your approval.** In live mode every move of capital waits for you, and in paper mode so does
   anything above your auto-approve limit.
+- **Unless you turn on YOLO mode.** Off by default, and only you can switch it on (in Settings). Your agent then
+  executes every move that passes the risk checks without asking, real money included, and reports each one. Every
+  check still applies, and a stop loss you set sells everything back to cash and turns YOLO mode off if your result
+  falls that far below its peak.
 - **Verified, not claimed.** A result counts as earned only when a connector or the paper engine confirmed it. What
   the agent expects is labeled a forecast.
 - **The money log is immutable.** Ledger entries are append-only, enforced by the database itself, and every balance

@@ -203,6 +203,10 @@ create table public.policies (
   daily_loss_limit_cents bigint not null check (daily_loss_limit_cents >= 0),
   monthly_compute_budget_cents bigint not null check (monthly_compute_budget_cents >= 0),
   blocked_categories text[] not null default '{}',
+  -- YOLO mode: moves that pass every risk check run without the user. Only the user turns it on.
+  autopilot boolean not null default false,
+  -- YOLO mode's stop loss: the share of the peak the result may fall before everything is sold.
+  stop_loss_fraction double precision not null default 0.15 check (stop_loss_fraction between 0.01 and 0.9),
   updated_at timestamptz not null default now()
 );
 

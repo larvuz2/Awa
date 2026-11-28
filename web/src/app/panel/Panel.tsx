@@ -16,7 +16,7 @@
  * for five names, only the open tab is named and the others show their icon.
  * @module
  */
-import { Bot, ChartNoAxesColumn, Images, PanelRightClose, Plug, Scale, type LucideIcon } from 'lucide-react';
+import { Bot, ChartNoAxesColumn, Images, PanelRightClose, Scale, SlidersHorizontal, type LucideIcon } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { PanelTab } from '../state.tsx';
 import { useApp } from '../state.tsx';
@@ -34,7 +34,7 @@ export const TABS: { id: PanelTab; label: string; icon: LucideIcon }[] = [
   { id: 'decisions', label: 'Decisions', icon: Scale },
   { id: 'agents', label: 'Agents', icon: Bot },
   { id: 'library', label: 'Library', icon: Images },
-  { id: 'connectors', label: 'Connectors', icon: Plug },
+  { id: 'connectors', label: 'Settings', icon: SlidersHorizontal },
 ];
 
 /** How long the tabs must go untouched before an approval brings its tab forward. */

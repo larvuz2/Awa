@@ -22,12 +22,13 @@
  * same way, is retired by its stop-loss on the settlement that crosses it. At the end of each cycle the market reconciles the rest: one that
  * has run its course may retire with its capital released, and a profitable one sometimes takes
  * profit by releasing part of its stake.
+ * After the settlements, YOLO mode's account-wide stop loss is checked ({@link enforceStopLoss}).
  * When the day's losses reach the policy's daily limit, every active strategy pauses with its
  * capital released, which is what the risk policy promises the user.
  * @module
  */
 import type { LedgerEntry, Strategy } from '../types.ts';
-import { emit, putStrategy, refreshTreasury, releaseStrategy, snap, writeLedger, type OpsEnv } from './ops.ts';
+import { emit, enforceStopLoss, putStrategy, refreshTreasury, releaseStrategy, snap, writeLedger, type OpsEnv } from './ops.ts';
 import type { Rng } from './rng.ts';
 import { formatUsd } from '../treasury.ts';
 
@@ -56,6 +57,8 @@ export interface TickResult {
   released: string[];
   retired: string[];
   paused: string[];
+  /** Whether YOLO mode's stop loss tripped on this tick. */
+  stopLoss?: boolean;
 }
 
 /** Words for a settlement, by category: what the paper market says happened. */
@@ -194,6 +197,7 @@ export function tickMarket(env: OpsEnv, rng: Rng, opts: MarketOptions = {}): Tic
         refreshTreasury(env);
       }
     }
+    result.stopLoss = enforceStopLoss(env);
   } else {
     const last = s.equity[s.equity.length - 1];
     if (!last || env.now().getTime() - Date.parse(last.at) >= 3_600_000) refreshTreasury(env, true);

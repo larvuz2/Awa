@@ -7,14 +7,16 @@
 /**
  * The top bar: the mark and wordmark on the left, the agent's live state in the middle (its motion
  * and word, shimmering while it works), and on the right what the user cares about most, the
- * treasury and today's result, beside the pause switch, billing, and the account menu.
+ * treasury and today's result, beside the pause switch, billing, and the account menu. While YOLO
+ * mode is on, a badge says so and opens its settings, so the user never forgets the agent is not
+ * asking.
  *
  * It reads `agentState`, `paused`, `treasury`, and `profile` from the snapshot, and follows
  * `ledger.entry` events so the total glows when verified income lands. On a phone it keeps the
  * mark, the motion, the total, and the pause switch.
  * @module
  */
-import { CreditCard, LogOut, PanelRightOpen, Pause, Play, RotateCcw, WifiOff } from 'lucide-react';
+import { CreditCard, LogOut, PanelRightOpen, Pause, Play, RotateCcw, SlidersHorizontal, WifiOff, Zap } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { AgentMotion, AwaMark, STATE_LABEL } from '../motion/index.ts';
 import { navigate, useRoute } from '../lib/router.ts';
@@ -30,7 +32,7 @@ import { Money } from './ui.tsx';
  * @returns The avatar button and, when open, its menu.
  */
 function AccountMenu() {
-  const { snapshot, account, client } = useApp();
+  const { snapshot, account, client, openTab } = useApp();
   const [open, setOpen] = useState(false);
   const box = useRef<HTMLDivElement>(null);
   const name = snapshot.profile.name || account?.email || snapshot.profile.email || 'You';
@@ -83,6 +85,19 @@ function AccountMenu() {
             <CreditCard className="size-4 text-mist/45" aria-hidden />
             Billing and plan
           </button>
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              setOpen(false);
+              navigate('workspace');
+              openTab('connectors');
+            }}
+            className="flex w-full items-center gap-2.5 px-3.5 py-2.5 text-left text-[13px] text-mist/80 hover:bg-white/5"
+          >
+            <SlidersHorizontal className="size-4 text-mist/45" aria-hidden />
+            Settings and YOLO mode
+          </button>
           {account ? (
             <button type="button" role="menuitem" onClick={account.signOut} className="flex w-full items-center gap-2.5 px-3.5 py-2.5 text-left text-[13px] text-mist/80 hover:bg-white/5">
               <LogOut className="size-4 text-mist/45" aria-hidden />
@@ -113,7 +128,7 @@ export interface TopBarProps {
  * @returns A `header`.
  */
 export function TopBar({ onShowPanel }: TopBarProps) {
-  const { snapshot, ws } = useApp();
+  const { snapshot, ws, openTab } = useApp();
   const toast = useToast();
   const { route } = useRoute();
   const [flash, setFlash] = useState(0);
@@ -161,6 +176,21 @@ export function TopBar({ onShowPanel }: TopBarProps) {
       </div>
 
       <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
+        {snapshot.policy.autopilot ? (
+          <button
+            type="button"
+            onClick={() => {
+              navigate('workspace');
+              openTab('connectors');
+            }}
+            className="awa-gradient inline-flex h-7 items-center gap-1 rounded-full px-2 text-[11.5px] font-semibold tracking-wide text-white shadow-[0_4px_18px_-6px_rgb(255_75_110/0.7)]"
+            title="YOLO mode is on: your agent executes without asking. Open settings."
+            aria-label="YOLO mode is on. Open settings."
+          >
+            <Zap className="size-3.5" aria-hidden />
+            YOLO
+          </button>
+        ) : null}
         <div className="hidden flex-col items-end leading-tight md:flex">
           <span key={flash} className={`text-[15px] font-semibold text-mist tabular ${flash ? 'awa-flash-gain' : ''}`}>
             <Money cents={t.totalCents} tone="none" />

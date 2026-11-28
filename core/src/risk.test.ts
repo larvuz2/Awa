@@ -9,7 +9,7 @@
  * @module
  */
 import { describe, expect, test } from 'vitest';
-import { DEFAULT_POLICY, evaluate, type Proposal } from './risk.ts';
+import { DEFAULT_POLICY, evaluate, stopLossCents, stopLossHit, type Proposal } from './risk.ts';
 import { deriveTreasury } from './treasury.ts';
 import type { RiskPolicy, Treasury } from './types.ts';
 
@@ -114,5 +114,60 @@ describe('evaluate', () => {
   test('the same proposal against the same state always gets the same verdict', () => {
     const t = treasury({ allocated: 10_000 });
     expect(evaluate(allocate(7_000), t, DEFAULT_POLICY)).toEqual(evaluate(allocate(7_000), t, DEFAULT_POLICY));
+  });
+});
+
+describe('YOLO mode', () => {
+  const yolo: RiskPolicy = { ...DEFAULT_POLICY, autopilot: true };
+
+  /** A live treasury whose result rose to `peak` and then fell to `now`. */
+  function afterDrop(peak: number, now: number): Treasury {
+    const ledger = [
+      { id: 'd', at: '2026-11-01T00:00:00Z', kind: 'deposit' as const, amountCents: 100_000, description: '', verified: true, mode: 'live' as const },
+      { id: 'w', at: '2026-11-10T00:00:00Z', kind: 'income' as const, amountCents: peak, description: '', verified: true, mode: 'live' as const },
+      { id: 'l', at: '2026-11-20T00:00:00Z', kind: 'loss' as const, amountCents: now - peak, description: '', verified: true, mode: 'live' as const },
+    ];
+    return deriveTreasury(ledger, DEFAULT_POLICY, 'live', NOW);
+  }
+
+  test('lets a live move that passes every check run without the user, and says YOLO mode waived the approval', () => {
+    const v = evaluate(allocate(15_000), treasury({}, 'live'), yolo);
+    expect(v).toMatchObject({ status: 'approved', requiresApproval: false, autopilot: true });
+    expect(v.checks.find((c) => c.name === 'Stop loss')?.passed).toBe(true);
+  });
+
+  test('does not mark a move YOLO mode had nothing to waive', () => {
+    expect(evaluate(allocate(1_000), treasury(), yolo)).toMatchObject({ status: 'approved', autopilot: false });
+  });
+
+  test('waives the approval, never a failed check', () => {
+    expect(evaluate(allocate(30_000), treasury({}, 'live'), yolo)).toMatchObject({ status: 'blocked', autopilot: false });
+  });
+
+  test('blocks every move once the result has fallen to the stop loss', () => {
+    const t = afterDrop(10_000, -20_000);
+    expect(t.peakPnlCents).toBe(10_000);
+    expect(t.drawdownCents).toBe(30_000);
+    const v = evaluate(allocate(1_000), t, yolo);
+    expect(v.status).toBe('blocked');
+    expect(v.checks.find((c) => c.name === 'Stop loss')).toMatchObject({ passed: false });
+  });
+
+  test('lets moves run while the drawdown is short of the stop loss', () => {
+    const t = afterDrop(10_000, 0);
+    expect(stopLossCents(t, yolo)).toBe(16_500);
+    expect(stopLossHit(t, yolo)).toBe(false);
+    expect(evaluate(allocate(1_000), t, yolo).status).toBe('approved');
+  });
+
+  test('without YOLO mode, live money waits for the user and there is no stop-loss check', () => {
+    const v = evaluate(allocate(1_000), afterDrop(10_000, -20_000), DEFAULT_POLICY);
+    expect(v).toMatchObject({ status: 'awaiting_approval', requiresApproval: true, autopilot: false });
+    expect(v.checks.some((c) => c.name === 'Stop loss')).toBe(false);
+    expect(stopLossHit(afterDrop(10_000, -20_000), DEFAULT_POLICY)).toBe(false);
+  });
+
+  test('is off by default', () => {
+    expect(DEFAULT_POLICY.autopilot).toBe(false);
   });
 });

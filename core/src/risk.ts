@@ -10,8 +10,13 @@
  * Claude proposes; this module disposes. Nothing here asks a model, so the same proposal against
  * the same treasury and policy always gets the same verdict, and the verdict is recorded on the
  * decision ({@link Decision.checks}) for the user to read. A proposal that fails any check is
- * `blocked`; one that passes but moves more than the auto-approve limit, or any real money the
- * user has not pre-approved, is `awaiting_approval`; the rest may execute.
+ * `blocked`; one that passes but moves more than the auto-approve limit, or any real money, is
+ * `awaiting_approval`; the rest may execute.
+ *
+ * YOLO mode ({@link RiskPolicy.autopilot}) waives the approval and nothing else: every check still
+ * runs and still blocks, and one more joins them, the stop loss. While the result sits at or past
+ * the stop loss no move runs at all, so YOLO mode cannot dig the hole deeper while the engine sells
+ * back to cash ({@link stopLossHit}).
  * @module
  */
 import { formatUsd } from './treasury.ts';
@@ -25,7 +30,31 @@ export const DEFAULT_POLICY: RiskPolicy = {
   dailyLossLimitCents: 5_000,
   monthlyComputeBudgetCents: 3_000,
   blockedCategories: [],
+  autopilot: false,
+  stopLossFraction: 0.15,
 };
+
+/**
+ * How far below its high-water mark the result may fall before the stop loss trips.
+ *
+ * A share of the treasury at its peak (what was put in plus the best result), so a deposit raises
+ * the room and a withdrawal never reads as a loss.
+ *
+ * @returns The drawdown in cents that trips it; zero when the fraction is zero.
+ */
+export function stopLossCents(t: Pick<Treasury, 'contributedCents' | 'peakPnlCents'>, policy: Pick<RiskPolicy, 'stopLossFraction'>): Cents {
+  return Math.round(Math.max(0, t.contributedCents + t.peakPnlCents) * policy.stopLossFraction);
+}
+
+/**
+ * Whether YOLO mode's stop loss has tripped.
+ *
+ * @returns True when YOLO mode is on, the stop loss is set, and the drawdown has reached it.
+ */
+export function stopLossHit(t: Pick<Treasury, 'contributedCents' | 'peakPnlCents' | 'drawdownCents'>, policy: Pick<RiskPolicy, 'autopilot' | 'stopLossFraction'>): boolean {
+  const limit = stopLossCents(t, policy);
+  return policy.autopilot && limit > 0 && t.drawdownCents >= limit;
+}
 
 /** What the agent proposes, before the engine looks at it. */
 export interface Proposal {
@@ -46,6 +75,8 @@ export interface Verdict {
   checks: RiskCheck[];
   status: Extract<Decision['status'], 'blocked' | 'awaiting_approval' | 'approved'>;
   requiresApproval: boolean;
+  /** True when the decision would have waited for the user and YOLO mode waived that. */
+  autopilot: boolean;
 }
 
 /**
@@ -104,13 +135,22 @@ export function evaluate(p: Proposal, t: Treasury, policy: RiskPolicy): Verdict 
       });
     }
   }
+  if (moves && policy.autopilot) {
+    const limit = stopLossCents(t, policy);
+    checks.push({
+      name: 'Stop loss',
+      passed: !stopLossHit(t, policy),
+      detail: `${formatUsd(t.drawdownCents)} below the peak, stop at ${formatUsd(limit)} (${Math.round(policy.stopLossFraction * 100)}%)`,
+    });
+  }
   checks.push({
     name: 'Confidence',
     passed: p.confidence >= 0 && p.confidence <= 1,
     detail: `${Math.round(p.confidence * 100)}%`,
   });
 
-  if (checks.some((c) => !c.passed)) return { checks, status: 'blocked', requiresApproval: false };
-  const requiresApproval = moves && (amount > policy.autoApproveLimitCents || (t.mode === 'live' && amount > 0));
-  return { checks, status: requiresApproval ? 'awaiting_approval' : 'approved', requiresApproval };
+  if (checks.some((c) => !c.passed)) return { checks, status: 'blocked', requiresApproval: false, autopilot: false };
+  const wouldAsk = moves && (amount > policy.autoApproveLimitCents || (t.mode === 'live' && amount > 0));
+  const requiresApproval = wouldAsk && !policy.autopilot;
+  return { checks, status: requiresApproval ? 'awaiting_approval' : 'approved', requiresApproval, autopilot: wouldAsk && policy.autopilot };
 }

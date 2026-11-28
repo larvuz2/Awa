@@ -26,7 +26,11 @@ These hold everywhere. A change that breaks one is a bug, whatever a test or a d
   capital builds a proposal, the risk engine (`core/src/risk.ts`) evaluates it deterministically, and only the engine
   writes the ledger. No check asks a model, so the same proposal against the same treasury and policy gets the same
   verdict. A failed check blocks the decision; real money, or any move above the user's auto-approve limit, waits for
-  the user's approval.
+  the user's approval, unless the user turned on YOLO mode (`RiskPolicy.autopilot`).
+- **YOLO mode is the user's alone, and it waives approval, nothing else.** It is off by default; only the user's own
+  `PUT /v1/policy` turns it on, and an agent's request for it is refused by schema (`policyPatchSchema` has no
+  `autopilot`). Every check still runs, and its stop loss (`stopLossFraction`, never zero) sells every position back to
+  cash and turns it off when the result falls that far below its high-water mark (`enforceStopLoss`).
 - **The ledger is immutable, and balances are derived.** A ledger entry is inserted and never updated or deleted.
   The treasury is a fold over the ledger (`deriveTreasury`), never a stored balance that could disagree with it. A
   correction is a new entry.

@@ -520,6 +520,8 @@ function policyRow(userId: string, s: Snapshot): Record<string, unknown> {
     daily_loss_limit_cents: p.dailyLossLimitCents,
     monthly_compute_budget_cents: p.monthlyComputeBudgetCents,
     blocked_categories: p.blockedCategories,
+    autopilot: p.autopilot,
+    stop_loss_fraction: p.stopLossFraction,
     updated_at: new Date().toISOString(),
   };
 }

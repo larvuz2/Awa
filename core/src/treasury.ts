@@ -13,6 +13,11 @@
  * compute, deposits, and withdrawals change the total. The protected reserve is a share of the
  * total the risk policy sets aside from available cash, not an account of its own.
  *
+ * The high-water mark (`peakPnlCents`) is the best the running result ever reached, in time order,
+ * with entries of the same instant taken together so their order in the list cannot invent a peak
+ * or a dip; the drawdown is how far the result now sits below it. Both follow the result, not the
+ * total, so putting money in or taking it out never reads as a gain or a loss.
+ *
  * A live treasury folds only the entries written in live mode (`mode: 'live'`): the paper history
  * stays in the ledger, immutable, but paper results are never counted as real money. A paper
  * treasury folds every entry, which are all paper.
@@ -45,6 +50,7 @@ export function deriveTreasury(
   let pnl = 0;
   let today = 0;
   let compute = 0;
+  const pnlAt = new Map<number, Cents>();
   for (const e of ledger) {
     if (mode === 'live' && e.mode !== 'live') continue;
     switch (e.kind) {
@@ -64,9 +70,16 @@ export function deriveTreasury(
     if (PNL_KINDS.has(e.kind)) {
       pnl += e.amountCents;
       const t = Date.parse(e.at);
+      pnlAt.set(t, (pnlAt.get(t) ?? 0) + e.amountCents);
       if (t >= midnight) today += e.amountCents;
       if (e.kind === 'compute' && t >= month) compute -= e.amountCents;
     }
+  }
+  let running = 0;
+  let peak = 0;
+  for (const t of [...pnlAt.keys()].sort((a, b) => a - b)) {
+    running += pnlAt.get(t) ?? 0;
+    peak = Math.max(peak, running);
   }
   const total = contributed + pnl;
   const protectedCents = Math.max(0, Math.min(total - deployed, Math.round(total * policy.protectedFraction)));
@@ -80,6 +93,8 @@ export function deriveTreasury(
     netPnlCents: pnl,
     todayPnlCents: today,
     computeSpentCents: compute,
+    peakPnlCents: peak,
+    drawdownCents: peak - pnl,
   };
 }
 

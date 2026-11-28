@@ -155,6 +155,15 @@ describe('the API', () => {
     expect((await plane.app.inject({ method: 'PUT', url: ROUTES.policy, payload: { bogus: 1 } })).statusCode).toBe(400);
   });
 
+  test('the user turns YOLO mode on with a stop loss through the policy route, and cannot turn the stop loss off', async () => {
+    plane = await testPlane();
+    const on = await plane.app.inject({ method: 'PUT', url: ROUTES.policy, payload: { autopilot: true, stopLossFraction: 0.1 } });
+    expect(on.statusCode).toBe(200);
+    expect(json(on)).toMatchObject({ autopilot: true, stopLossFraction: 0.1 });
+    expect((await plane.app.inject({ method: 'PUT', url: ROUTES.policy, payload: { stopLossFraction: 0 } })).statusCode).toBe(400);
+    expect((await plane.app.inject({ method: 'PUT', url: ROUTES.policy, payload: { autopilot: 'yes' } })).statusCode).toBe(400);
+  });
+
   test('an unknown route is a JSON 404', async () => {
     plane = await testPlane();
     const res = await plane.app.inject({ method: 'GET', url: '/v1/nothing' });

@@ -16,7 +16,7 @@ export { MemoryStore, type MemoryStoreOptions } from './memory-store.ts';
 export { ScriptedRuntime, routeIntent, type Intent, type ScriptedRuntimeOptions } from './scripted-runtime.ts';
 export { TOOLS, findTool, verifiedPnl, edgeCents } from './tools.ts';
 export { seedHistory, type SeedOptions } from './seed.ts';
-export { EngineError, goLive, parsePolicyPatch, policyPatchSchema, type OpsEnv } from './ops.ts';
+export { EngineError, enforceStopLoss, goLive, parsePolicyPatch, parseUserPolicyPatch, policyPatchSchema, userPolicyPatchSchema, type OpsEnv } from './ops.ts';
 export { tickMarket, settlementCents, CYCLE, SETTLE_CHANCE, type MarketOptions, type TickResult } from './market.ts';
 export { OPPORTUNITIES, opportunityByName, type Opportunity } from './opportunities.ts';
 export { screenshotArt, reportArt, chartArt, svgDataUri, type ScreenshotArt, type ScreenshotVariant, type ReportArt, type ChartArt } from './art.ts';

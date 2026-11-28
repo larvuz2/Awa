@@ -97,3 +97,35 @@ describe('formatUsd and parseUsd', () => {
     expect(parseUsd('abc')).toBeNull();
   });
 });
+
+describe('high-water mark and drawdown', () => {
+  const base = { description: '', verified: true };
+  test('follow the result in time order, whatever order the ledger lists it in', () => {
+    const ledger = [
+      { ...base, id: 'c', at: '2026-11-03T00:00:00Z', kind: 'loss' as const, amountCents: -700 },
+      { ...base, id: 'b', at: '2026-11-02T00:00:00Z', kind: 'income' as const, amountCents: 1_000 },
+      { ...base, id: 'a', at: '2026-11-01T00:00:00Z', kind: 'deposit' as const, amountCents: 10_000 },
+    ];
+    const t = deriveTreasury(ledger, { protectedFraction: 0 }, 'paper', new Date('2026-11-28T00:00:00Z'));
+    expect(t).toMatchObject({ netPnlCents: 300, peakPnlCents: 1_000, drawdownCents: 700 });
+  });
+
+  test('never read a deposit or a withdrawal as a gain or a loss', () => {
+    const ledger = [
+      { ...base, id: 'a', at: '2026-11-01T00:00:00Z', kind: 'deposit' as const, amountCents: 10_000 },
+      { ...base, id: 'b', at: '2026-11-02T00:00:00Z', kind: 'withdrawal' as const, amountCents: -6_000 },
+    ];
+    const t = deriveTreasury(ledger, { protectedFraction: 0 }, 'paper', new Date('2026-11-28T00:00:00Z'));
+    expect(t).toMatchObject({ peakPnlCents: 0, drawdownCents: 0 });
+  });
+
+  test('take entries of the same instant together, so their listed order invents no peak', () => {
+    const at = '2026-11-02T00:00:00Z';
+    const ledger = [
+      { ...base, id: 'w', at, kind: 'income' as const, amountCents: 500 },
+      { ...base, id: 'l', at, kind: 'loss' as const, amountCents: -500 },
+    ];
+    const t = deriveTreasury(ledger, { protectedFraction: 0 }, 'paper', new Date('2026-11-28T00:00:00Z'));
+    expect(t).toMatchObject({ peakPnlCents: 0, drawdownCents: 0 });
+  });
+});

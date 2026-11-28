@@ -31,7 +31,7 @@ import { timingSafeEqual } from 'node:crypto';
 import cors from '@fastify/cors';
 import Fastify, { type FastifyBaseLogger, type FastifyInstance, type FastifyReply, type FastifyRequest } from 'fastify';
 import { z } from 'zod';
-import { CRON_SECRET_HEADER, EngineError, ROUTES, policyPatchSchema, type AwaEvent, type EngineApi, type ErrorResponse, type HealthResponse } from '@awa/core';
+import { CRON_SECRET_HEADER, EngineError, ROUTES, userPolicyPatchSchema, type AwaEvent, type EngineApi, type ErrorResponse, type HealthResponse } from '@awa/core';
 import { bearer, type AuthUser, type Authenticator } from './auth.ts';
 import type { Billing } from './billing.ts';
 import type { Mode } from './config.ts';
@@ -258,7 +258,7 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
 
   app.put(ROUTES.policy, async (request) => {
     const user = await caller(request);
-    return engine.updatePolicy(user.id, parse(policyPatchSchema, request.body ?? {}));
+    return engine.updatePolicy(user.id, parse(userPolicyPatchSchema, request.body ?? {}));
   });
 
   app.get(ROUTES.billing, async (request) => billing.snapshot(await billingUser(request)));

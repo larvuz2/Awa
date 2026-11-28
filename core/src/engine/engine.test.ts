@@ -654,3 +654,102 @@ describe('durability', () => {
     expect(compute[0].amountCents).toBeLessThanOrEqual(-2);
   }, 10_000);
 });
+
+describe('YOLO mode', () => {
+  test('only the user can turn it on: an agent asking for it is refused', async () => {
+    const { engine } = make();
+    await engine.workspace('u');
+    let refused: unknown;
+    await engine.runTurn(
+      'u',
+      'event',
+      'ask',
+      new FnRuntime(async (ctx) => {
+        try {
+          await ctx.call('request_approval', { kind: 'rebalance', title: 'Go YOLO', rationale: 'Faster execution.', policyPatch: { autopilot: true } });
+        } catch (e) {
+          refused = e;
+        }
+      }),
+    );
+    expect(refused).toMatchObject({ code: 'invalid' });
+    expect(engine.snapshot('u').policy.autopilot).toBe(false);
+    expect(engine.snapshot('u').decisions.some((d) => d.policyPatch?.autopilot)).toBe(false);
+    const p = await engine.updatePolicy('u', { autopilot: true, stopLossFraction: 0.2 });
+    expect(p).toMatchObject({ autopilot: true, stopLossFraction: 0.2 });
+  });
+
+  test('turns off when the workspace goes live, so real money needs a fresh yes', async () => {
+    const { engine } = make();
+    await engine.workspace('u');
+    await engine.updatePolicy('u', { autopilot: true });
+    await engine.deposit('u', 50_000, 'pi_first', { live: true });
+    const s = engine.snapshot('u');
+    expect(s.treasury.mode).toBe('live');
+    expect(s.policy.autopilot).toBe(false);
+    expect(s.messages.at(-1)?.text).toMatch(/turned YOLO mode off/);
+  });
+
+  test('the stop loss cannot be switched off', async () => {
+    const { engine } = make();
+    await expect(engine.updatePolicy('u', { stopLossFraction: 0 })).rejects.toMatchObject({ code: 'invalid' });
+  });
+
+  test('executes a live move above the auto-approve limit at once, and marks it as a YOLO decision', async () => {
+    const { engine } = make();
+    await engine.workspace('u');
+    await engine.deposit('u', 100_000, 'pi_live', { live: true });
+    await engine.updatePolicy('u', { autopilot: true });
+    const id = await withStrategy(engine, 'u');
+    const d = await propose(engine, 'u', id, 8_000, 1_000);
+    expect(d.status).toBe('executed');
+    const s = engine.snapshot('u');
+    expect(s.treasury.mode).toBe('live');
+    expect(s.decisions.find((x) => x.id === d.id)).toMatchObject({ autopilot: true, requiresApproval: false });
+    expect(s.treasury.deployedCents).toBe(8_000);
+    expectReconciled(s);
+  });
+
+  test('with YOLO mode off, the same live move waits for the user', async () => {
+    const { engine } = make();
+    await engine.workspace('u');
+    await engine.deposit('u', 100_000, 'pi_live', { live: true });
+    const id = await withStrategy(engine, 'u');
+    expect((await propose(engine, 'u', id, 8_000, 1_000)).status).toBe('awaiting_approval');
+  });
+
+  test('the stop loss sells every strategy back to cash, turns YOLO mode off, and reports it', async () => {
+    const { engine, advance } = make();
+    await engine.workspace('u');
+    await engine.updatePolicy('u', { autopilot: true, stopLossFraction: 0.01, dailyLossLimitCents: 100_000 });
+    const id = await withStrategy(engine, 'u', { probabilityOfSuccess: 0, maxLossCents: 8_000 });
+    expect((await propose(engine, 'u', id, 10_000, 1_000)).status).toBe('executed');
+    let ticks = 0;
+    for (; ticks < 3_000 && engine.snapshot('u').policy.autopilot; ticks++) {
+      advance(60_000);
+      await engine.tick('u');
+    }
+    const s = engine.snapshot('u');
+    expect(s.policy.autopilot).toBe(false);
+    expect(s.treasury.drawdownCents).toBeGreaterThanOrEqual(1_000);
+    expect(s.treasury.deployedCents).toBe(0);
+    expect(s.strategies.find((x) => x.id === id)).toMatchObject({ status: 'paused', allocatedCents: 0 });
+    expect(s.decisions[0]).toMatchObject({ kind: 'rebalance', status: 'executed', autopilot: true });
+    expect(s.decisions[0].title).toMatch(/Stop loss hit/);
+    expect(s.messages.at(-1)?.text).toMatch(/Stop loss hit/);
+    expectReconciled(s, new Date(T0 + ticks * 60_000));
+    const again = await withStrategy(engine, 'u');
+    expect((await propose(engine, 'u', again, 6_000, 500)).status).toBe('awaiting_approval');
+  });
+
+  test('a workspace stored before YOLO mode existed loads with it off', async () => {
+    const store = new MemoryStore();
+    const s = await make(new ScriptedRuntime({ speed: 0 }), store).engine.workspace('u');
+    const legacy = { ...s, policy: { ...s.policy } };
+    Reflect.deleteProperty(legacy.policy, 'autopilot');
+    Reflect.deleteProperty(legacy.policy, 'stopLossFraction');
+    await store.create(legacy);
+    const loaded = await make(new ScriptedRuntime({ speed: 0 }), store).engine.workspace('u');
+    expect(loaded.policy).toMatchObject({ autopilot: false, stopLossFraction: 0.15 });
+  });
+});

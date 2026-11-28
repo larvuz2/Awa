@@ -55,7 +55,8 @@ import {
   decisionById,
   executeDecision,
   goLive,
-  parsePolicyPatch,
+  enforceStopLoss,
+  parseUserPolicyPatch,
   putStrategy,
   refreshTreasury,
   writeLedger,
@@ -386,10 +387,11 @@ export class Engine implements EngineApi, EngineTools {
 
   async updatePolicy(userId: string, patch: Partial<RiskPolicy>): Promise<RiskPolicy> {
     await this.load(userId);
-    const clean = parsePolicyPatch(patch);
+    const clean = parseUserPolicyPatch(patch);
     const policy = { ...this.snapshot(userId).policy, ...clean };
     this.emit(userId, { type: 'policy.updated', policy });
     refreshTreasury(this.env(userId));
+    enforceStopLoss(this.env(userId));
     await this.flush(userId);
     return policy;
   }
@@ -400,6 +402,7 @@ export class Engine implements EngineApi, EngineTools {
     const id = `dep_${ref}`;
     if (this.snapshot(userId).ledger.some((e) => e.id === id)) return this.flush(userId);
     const env = this.env(userId);
+    const yoloWasOn = this.snapshot(userId).policy.autopilot;
     const wentLive = opts.live === true && goLive(env);
     writeLedger(env, { id, kind: 'deposit', amountCents, description: `Deposit of ${formatUsd(amountCents)}`, verified: true }, { point: true });
     if (wentLive) {
@@ -413,7 +416,9 @@ export class Engine implements EngineApi, EngineTools {
           text:
             `You're live. Your ${formatUsd(amountCents)} deposit is in the treasury, and from here every number is real money.\n\n` +
             `I closed the paper strategies and retired the paper balance; their full history stays in the money log. ` +
-            `With real money, every move I propose waits for your approval, and ${Math.round(s.policy.protectedFraction * 100)}% of the treasury stays protected.`,
+            `With real money, every move I propose waits for your approval. ` +
+            (yoloWasOn ? `I turned YOLO mode off for the switch to real money; turn it back on in Settings if you want me to run without asking. ` : '') +
+            `${Math.round(s.policy.protectedFraction * 100)}% of the treasury stays protected.`,
           tools: [],
           subagentIds: [],
           decisionIds: [],
@@ -571,7 +576,8 @@ export class Engine implements EngineApi, EngineTools {
     const stored = await this.store.load(userId);
     let snap: WorkspaceSnapshot;
     if (stored) {
-      snap = settleInterrupted(stored);
+      // A workspace stored before a policy field existed reads that field's safe default (YOLO off).
+      snap = settleInterrupted({ ...stored, policy: { ...DEFAULT_POLICY, ...stored.policy } });
     } else {
       snap = this.fresh(userId, profile);
       await this.store.create(snap);

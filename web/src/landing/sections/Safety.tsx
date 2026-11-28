@@ -24,7 +24,7 @@ const FLOW: { icon: LucideIcon; title: string; body: string }[] = [
 const CONTROLS: { icon: LucideIcon; title: string; body: string }[] = [
   { icon: Shield, title: 'Protected reserve', body: 'A share of your money the agent can never spend.' },
   { icon: Gauge, title: 'Spending limits', body: 'Caps per strategy, per day, and on compute.' },
-  { icon: UserCheck, title: 'Approvals for real money', body: 'Live money moves only after you say yes.' },
+  { icon: UserCheck, title: 'Approvals for real money', body: 'Live money moves only after you say yes, unless you turn on YOLO mode with a stop loss.' },
   { icon: BadgeCheck, title: 'Verified, not claimed', body: 'Only amounts a provider confirmed count as earned.' },
   { icon: Ban, title: 'Off-limits categories', body: 'Block anything you don’t want it to touch.' },
   { icon: ScrollText, title: 'Permanent record', body: 'Nothing in the money log is ever edited or deleted.' },

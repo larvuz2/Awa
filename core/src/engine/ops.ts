@@ -19,7 +19,7 @@
  */
 import { z } from 'zod';
 import type { AwaEventBody } from '../events.ts';
-import { evaluate, type Proposal } from '../risk.ts';
+import { evaluate, stopLossCents, stopLossHit, type Proposal } from '../risk.ts';
 import { deriveTreasury, formatUsd } from '../treasury.ts';
 import type {
   Cents,
@@ -62,9 +62,11 @@ const fraction = z.number().min(0).max(1);
 const cents = z.number().int().min(0);
 
 /**
- * A change to the risk policy, as the user's `PUT /v1/policy` or an agent's request may carry it.
+ * A change to the risk policy that an agent may ask the user for (`request_approval`), and that a
+ * decision may carry.
  *
- * Strict, so a misspelled limit is refused rather than silently ignored.
+ * Strict, so a misspelled limit is refused rather than silently ignored, and so a request naming
+ * YOLO mode or its stop loss is refused outright: those are {@link userPolicyPatchSchema}'s alone.
  */
 export const policyPatchSchema = z
   .object({
@@ -79,7 +81,30 @@ export const policyPatchSchema = z
   .strict();
 
 /**
- * Validates a policy change.
+ * A change to the risk policy as the user makes it (`PUT /v1/policy`): every limit an agent may ask
+ * for, plus YOLO mode and its stop loss, which only the user's own action can change. The stop loss
+ * may not be switched off (at least 1%), since it is the one limit YOLO mode answers to.
+ */
+export const userPolicyPatchSchema = policyPatchSchema.extend({
+  autopilot: z.boolean().optional(),
+  stopLossFraction: z.number().min(0.01).max(0.9).optional(),
+});
+
+/**
+ * Validates the user's own policy change.
+ *
+ * @param patch Anything.
+ * @returns The change, with only known limits.
+ * @throws {EngineError} `invalid` when a limit is out of range or unknown.
+ */
+export function parseUserPolicyPatch(patch: unknown): Partial<RiskPolicy> {
+  const parsed = userPolicyPatchSchema.safeParse(patch);
+  if (!parsed.success) throw new EngineError('invalid', `Invalid policy: ${parsed.error.issues.map((i) => i.message).join('; ')}`);
+  return parsed.data;
+}
+
+/**
+ * Validates a policy change an agent asked for.
  *
  * @param patch Anything.
  * @returns The change, with only known limits.
@@ -298,6 +323,7 @@ export function proposeDecision(env: OpsEnv, input: ProposeInput): Decision {
     status,
     checks: verdict.checks,
     requiresApproval: needsUser || verdict.requiresApproval,
+    autopilot: !needsUser && verdict.autopilot ? true : undefined,
     scheduledFor: input.scheduledFor,
     policyPatch: input.policyPatch,
   };
@@ -366,7 +392,7 @@ export function executeDecision(
       verified: true,
     });
     putStrategy(env, { ...st, status: 'active', allocatedCents: st.allocatedCents + amount, baseCents: st.baseCents ?? amount });
-    return finish({ status: 'executed', checks: verdict.checks });
+    return finish({ status: 'executed', checks: verdict.checks, autopilot: !opts.approvedByUser && verdict.autopilot ? true : undefined });
   }
 
   if (decision.kind === 'retire' && decision.strategyId) {
@@ -414,6 +440,8 @@ export function releaseStrategy(
  * simulation, and what is left of the paper balance is retired with one `withdrawal` entry, which
  * leaves the paper fold at zero. Then a `treasury.updated` in `live` mode flips the treasury, which
  * also starts a fresh equity curve. Research, decisions, and the library are kept as they are.
+ * YOLO mode turns off: a yes given over paper money is not a yes to move real money unasked, so the
+ * user turns it back on knowing the money is real.
  *
  * @returns Whether the workspace went live now (false when it already was).
  */
@@ -450,5 +478,60 @@ export function goLive(env: OpsEnv): boolean {
   }
   const s = snap(env);
   emit(env, { type: 'treasury.updated', treasury: deriveTreasury(s.ledger, s.policy, 'live', env.now()) });
+  if (s.policy.autopilot) emit(env, { type: 'policy.updated', policy: { ...snap(env).policy, autopilot: false } });
+  return true;
+}
+
+/**
+ * Enforces YOLO mode's stop loss: when the result has fallen to the stop, sells every strategy back
+ * to cash, turns YOLO mode off, and records why.
+ *
+ * Every holding is released (its strategy paused, not retired, so the user can resume it), a
+ * pending allocation stays pending for the user, and the policy goes back to approvals. One
+ * executed decision and one agent message report it, since YOLO mode promises the user a report of
+ * everything it does. Nothing happens while YOLO mode is off, or before the stop is reached.
+ *
+ * @returns Whether the stop loss tripped now.
+ */
+export function enforceStopLoss(env: OpsEnv): boolean {
+  const s = snap(env);
+  const t = deriveTreasury(s.ledger, s.policy, s.treasury.mode, env.now());
+  if (!stopLossHit(t, s.policy)) return false;
+  const limit = stopLossCents(t, s.policy);
+  const sold: string[] = [];
+  for (const st of s.strategies) {
+    if (st.allocatedCents > 0 || st.status === 'active') {
+      releaseStrategy(env, st, 'paused', `Stop loss: sold ${st.name} back to cash`);
+      sold.push(st.name);
+    }
+  }
+  emit(env, { type: 'policy.updated', policy: { ...snap(env).policy, autopilot: false } });
+  const after = refreshTreasury(env, true);
+  const at = env.now().toISOString();
+  const pct = `${Math.round(s.policy.stopLossFraction * 100)}%`;
+  emit(env, {
+    type: 'decision.updated',
+    decision: {
+      id: env.id('dec'),
+      at,
+      kind: 'rebalance',
+      title: `Stop loss hit: sold ${sold.length} strateg${sold.length === 1 ? 'y' : 'ies'}, YOLO mode off`,
+      rationale: `The result fell ${formatUsd(t.drawdownCents)} below its peak, past your ${pct} stop (${formatUsd(limit)}). Every position went back to cash and YOLO mode turned itself off; from here, moves wait for your approval again.`,
+      status: 'executed',
+      confidence: 1,
+      checks: [{ name: 'Stop loss', passed: false, detail: `${formatUsd(t.drawdownCents)} below the peak, stop at ${formatUsd(limit)}` }],
+      requiresApproval: false,
+      autopilot: true,
+      resolvedAt: at,
+    },
+  });
+  const text =
+    `**Stop loss hit — YOLO mode is off.** Your result fell ${formatUsd(t.drawdownCents)} from its peak, past the ${pct} stop you set. ` +
+    (sold.length > 0 ? `I sold ${sold.join(', ')} back to cash. ` : '') +
+    `You now hold ${formatUsd(after.totalCents)}, all in cash. Nothing moves without your approval until you turn YOLO mode back on in Connectors → Your limits.`;
+  emit(env, {
+    type: 'message.created',
+    message: { id: env.id('msg'), at, role: 'agent', text, tools: [], subagentIds: [], decisionIds: [], done: true },
+  });
   return true;
 }

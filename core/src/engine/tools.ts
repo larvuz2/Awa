@@ -135,7 +135,7 @@ const getPortfolio = defineTool({
 
 const getPolicy = defineTool({
   name: 'get_policy',
-  description: "Read the user's risk policy: protected share, concentration limit, auto-approve limit, daily loss limit, compute budget, and blocked categories. The agent cannot change it; it can only ask.",
+  description: "Read the user's risk policy: protected share, concentration limit, auto-approve limit, daily loss limit, compute budget, blocked categories, and whether YOLO mode is on with its stop loss. The agent cannot change it; it can only ask, and it can never ask for YOLO mode.",
   input: z.object({}),
   readOnly: true,
   describe: () => 'risk policy',
@@ -144,11 +144,14 @@ const getPolicy = defineTool({
     const text = [
       `Protected: ${pct(p.protectedFraction)} of the treasury stays untouched.`,
       `Concentration: at most ${pct(p.maxStrategyFraction)} of the treasury in one strategy.`,
-      `Auto-approve: moves up to ${usd(p.autoApproveLimitCents)} run without the user; larger ones wait for approval.`,
+      p.autopilot
+        ? `YOLO mode is ON: every move that passes the risk checks executes without the user, real money included. Report each one plainly. Stop loss: if the result falls ${pct(p.stopLossFraction)} below its peak, the engine sells everything and turns YOLO mode off.`
+        : `Auto-approve: moves up to ${usd(p.autoApproveLimitCents)} run without the user; larger ones, and any real money, wait for approval. YOLO mode is off.`,
       `Daily loss limit: ${usd(p.dailyLossLimitCents)}. Compute budget: ${usd(p.monthlyComputeBudgetCents)} a month.`,
       `Blocked categories: ${p.blockedCategories.length ? p.blockedCategories.join(', ') : 'none'}.`,
     ].join('\n');
-    return { text, summary: `${pct(p.protectedFraction)} protected · ${pct(p.maxStrategyFraction)} cap · auto ≤ ${usd(p.autoApproveLimitCents)}`, data: { policy: p } };
+    const mode = p.autopilot ? `YOLO · stop ${pct(p.stopLossFraction)}` : `auto ≤ ${usd(p.autoApproveLimitCents)}`;
+    return { text, summary: `${pct(p.protectedFraction)} protected · ${pct(p.maxStrategyFraction)} cap · ${mode}`, data: { policy: p } };
   },
 });
 

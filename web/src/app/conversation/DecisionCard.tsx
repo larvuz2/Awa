@@ -150,7 +150,13 @@ export function DecisionCard({ decision: d, collapsible = false, now = Date.now(
             <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
               <span className="text-[11px] font-medium tracking-wide text-mist/40 uppercase">{kind.label}</span>
               {strategy ? <span className="truncate text-[11px] text-mist/35">· {strategy.name}</span> : null}
-              <span className="ml-auto">
+              <span className="ml-auto flex items-center gap-1.5">
+                {d.autopilot ? (
+                  <Chip tone="amber" className="gap-0.5">
+                    <Zap className="size-3" aria-hidden />
+                    YOLO
+                  </Chip>
+                ) : null}
                 <Chip tone={status.tone}>{status.label}</Chip>
               </span>
             </div>

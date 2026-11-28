@@ -5,9 +5,9 @@
  */
 
 /**
- * The Connectors tab: the outside services the agent may act through, grouped by family, each with
- * what it may do there and a switch, followed by the risk policy, the limits the risk engine holds
- * the agent to whatever it proposes.
+ * The Settings tab: YOLO mode first ({@link YoloMode}), then the outside services the agent may act
+ * through, grouped by family, each with what it may do there and a switch, and last the risk
+ * policy, the limits the risk engine holds the agent to whatever it proposes.
  *
  * It reads `connectors` and `policy` from the snapshot and writes through `setConnector` and
  * `updatePolicy`. The policy is edited as a draft and saved as one patch of what changed, so a
@@ -39,6 +39,7 @@ import { percent } from '../../lib/format.ts';
 import { useApp } from '../state.tsx';
 import { messageOf, useToast } from '../Toasts.tsx';
 import { Button, Card, Chip, SectionTitle, Switch } from '../ui.tsx';
+import { YoloMode } from './YoloMode.tsx';
 
 /** How each family of connector is headed. */
 const CATEGORY: Record<ConnectorCategory, { label: string; icon: LucideIcon }> = {
@@ -255,14 +256,19 @@ export function PolicyEditor() {
         <Slider label="Protected reserve" hint="Kept out of every strategy." value={draft.protectedPct} min={0} max={80} onChange={(v) => set('protectedPct', v)} />
         <Slider label="Most in one strategy" hint="Largest share of the treasury any one strategy may hold." value={draft.maxStrategyPct} min={5} max={100} onChange={(v) => set('maxStrategyPct', v)} />
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-          <DollarField label="Auto-approve up to" hint="Larger moves wait for you." value={draft.autoApprove} onChange={(v) => set('autoApprove', v)} />
+          <DollarField
+            label="Auto-approve up to"
+            hint={policy.autopilot ? 'YOLO mode is on: nothing waits for you.' : 'Larger moves wait for you.'}
+            value={draft.autoApprove}
+            onChange={(v) => set('autoApprove', v)}
+          />
           <DollarField label="Daily loss limit" hint="Everything pauses past it." value={draft.dailyLoss} onChange={(v) => set('dailyLoss', v)} />
           <DollarField label="Monthly compute budget" hint="What the agent may spend thinking." value={draft.compute} onChange={(v) => set('compute', v)} />
         </div>
       </div>
       <div className="mt-5 flex items-center justify-end gap-2 border-t border-line pt-4">
         <p className="mr-auto text-[11px] text-mist/35">
-          {percent(policy.protectedFraction)} protected · {formatUsd(policy.autoApproveLimitCents)} auto-approve
+          {percent(policy.protectedFraction)} protected · {policy.autopilot ? 'YOLO mode' : `${formatUsd(policy.autoApproveLimitCents)} auto-approve`}
         </p>
         {dirty ? (
           <Button
@@ -285,15 +291,18 @@ export function PolicyEditor() {
 }
 
 /**
- * Renders the Connectors tab.
+ * Renders the Settings tab.
  *
- * @returns The connectors by family, then the risk policy.
+ * @returns YOLO mode, the connectors by family, then the risk policy.
  */
 export function Connectors() {
   const { snapshot } = useApp();
   const connected = snapshot.connectors.filter((c) => c.status === 'connected').length;
   return (
     <div className="space-y-6">
+      <section aria-label="YOLO mode">
+        <YoloMode />
+      </section>
       <p className="text-[12.5px] leading-relaxed text-mist/50">
         {connected} of {snapshot.connectors.length} connected. Your agent acts only through what you connect, and only within the scopes listed.
       </p>

@@ -712,7 +712,9 @@ export class ScriptedRuntime implements AgentRuntime {
     if (!d) return;
     if (d.status === 'executed') {
       await p.say(
-        `**Executed:** ${usd(amount)} into ${e.o.name}, auto-approved under your ${usd(s.policy.autoApproveLimitCents)} limit after all ${d.checks.length} risk checks passed. Worst case ${usd(Math.min(e.o.maxLossCents, amount))}: ${e.o.stop}.`,
+        d.autopilot
+          ? `**Executed in YOLO mode:** ${usd(amount)} into ${e.o.name}, without asking, after all ${d.checks.length} risk checks passed, the stop loss among them. Worst case ${usd(Math.min(e.o.maxLossCents, amount))}: ${e.o.stop}.`
+          : `**Executed:** ${usd(amount)} into ${e.o.name}, auto-approved under your ${usd(s.policy.autoApproveLimitCents)} limit after all ${d.checks.length} risk checks passed. Worst case ${usd(Math.min(e.o.maxLossCents, amount))}: ${e.o.stop}.`,
       );
       if (e.o.maker) {
         const sub = await p.spawn(e.o.maker.name, e.o.maker.role, `Set up ${e.o.name}`);
