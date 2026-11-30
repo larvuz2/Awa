@@ -15,14 +15,21 @@ AWA, the Autonomous Wealth Agent, is a personal economic engine that discovers, 
 Each user gets a persistent Claude agent, built on the Claude Agent SDK, that works around the clock: it researches
 opportunities, models their economics, tests them on paper, proposes what to do with the user's capital, and runs
 what the user's limits allow. You talk to it the way you talk to Claude Code. Beside the conversation, a panel shows
-everything it does with your money: every dollar earned or lost, every decision and why, the services it is connected
-to, the evidence it kept, and the specialists it put to work.
+everything it does with your money: every dollar earned or lost, every decision and why, the transactions behind
+them, the evidence it kept, and the specialists it put to work.
+
+You fund it with crypto, and there is nothing else to set up: no bank to link, no broker, no API keys. Send Bitcoin,
+Ether, USDC, Tether, or Solana; it is settled as digital dollars (USDC) in your agent's own account on Base, which
+anyone can look up on a block explorer. The agent puts that money to work only through venues AWA runs for every
+account (digital-dollar savings, Ether, and Bitcoin today, prediction markets soon), and withdrawals go back to your
+address as USDC on Base whenever you ask. Plans are paid from the same balance. Every account starts with $1,000 of
+paper money to watch; the first real deposit takes it live.
 
 The agent never touches money directly. It proposes; a deterministic risk engine decides; an immutable money log
 records. Real money waits for your approval, and only results a source of record confirmed count as earned.
 
 <p align="center">
-  <img src="docs/assets/app.png" alt="The AWA app: the conversation with the agent on the left, and the earnings, decisions, connectors, library, and subagents panel on the right" width="900">
+  <img src="docs/assets/app-desktop.png" alt="The AWA app: the conversation with the agent on the left, and the earnings, decisions, agents, library, and settings panel on the right" width="900">
 </p>
 
 ## What it does
@@ -32,7 +39,7 @@ records. Real money waits for your approval, and only results a source of record
 - **Proves them on paper.** A new idea gets a small, bounded stake and a test with a defined end. Capital follows
   evidence, not enthusiasm.
 - **Runs them inside your limits.** You set the protected reserve, the most any one strategy may hold, the daily loss
-  limit, the compute budget, what runs without asking, and the categories it stays out of.
+  limit, the compute budget, what runs without asking, and the venues it may use.
 - **Compounds what works.** An allocator moves capital toward strategies with a proven edge and away from those
   without one, and the agent retires what does not work, saying why.
 - **Shows its work.** Every movement of money is a line in the money log, every decision records the risk checks it
@@ -66,7 +73,9 @@ changing your global npm.
 
 **It works with zero keys.** With nothing configured, AWA runs in demo mode: the site runs the engine in the page with a
 scripted agent and paper money, so you can watch the whole loop (research, proposals, risk checks, approvals, the money
-log) without an account or an API key.
+log) without an account or an API key. Add funds and Withdraw work there too, on a simulated Base Sepolia account: a
+deposit walks from waiting for payment to credited in a few seconds and takes the demo live, and live strategies
+execute through simulated venues with made-up transactions. Nothing real moves.
 
 **To run the real agent**, point the site at the local control plane and give the control plane an Anthropic API key:
 

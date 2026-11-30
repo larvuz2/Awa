@@ -22,13 +22,18 @@ import {
   type AwaEvent,
   type BillingSnapshot,
   type CheckoutBody,
-  type Connector,
+  type CreateDepositBody,
+  type CreateWithdrawalBody,
   type Decision,
-  type DepositBody,
+  type Deposit,
+  type PayFromBalanceResponse,
   type PlanId,
   type RedirectResponse,
   type RiskPolicy,
   type SendMessageBody,
+  type Subscription,
+  type WalletResponse,
+  type Withdrawal,
   type WorkspaceSnapshot,
 } from '@awa/core';
 import { AWA_EVENT_TYPES, parseEvent, type AwaClient, type ConnectionStatus, type PaymentResult } from './client.ts';
@@ -181,10 +186,6 @@ export class HttpClient implements AwaClient {
     return this.request('POST', ROUTES.reject(decisionId));
   }
 
-  setConnector(connectorId: string, connected: boolean): Promise<Connector> {
-    return this.request('POST', connected ? ROUTES.connect(connectorId) : ROUTES.disconnect(connectorId));
-  }
-
   updatePolicy(patch: Partial<RiskPolicy>): Promise<RiskPolicy> {
     return this.request('PUT', ROUTES.policy, patch);
   }
@@ -198,12 +199,24 @@ export class HttpClient implements AwaClient {
     return this.request<RedirectResponse>('POST', ROUTES.checkout, body);
   }
 
-  deposit(amountCents: number): Promise<PaymentResult> {
-    const body: DepositBody = { amountCents };
-    return this.request<RedirectResponse>('POST', ROUTES.deposit, body);
-  }
-
   portal(): Promise<PaymentResult> {
     return this.request<RedirectResponse>('POST', ROUTES.portal);
+  }
+
+  wallet(): Promise<WalletResponse> {
+    return this.request('GET', ROUTES.wallet);
+  }
+
+  createDeposit(body: CreateDepositBody): Promise<Deposit> {
+    return this.request('POST', ROUTES.deposits, body);
+  }
+
+  createWithdrawal(body: CreateWithdrawalBody): Promise<Withdrawal> {
+    return this.request('POST', ROUTES.withdrawals, body);
+  }
+
+  payFromBalance(planId: PlanId): Promise<Subscription> {
+    const body: CheckoutBody = { planId };
+    return this.request<PayFromBalanceResponse>('POST', ROUTES.payFromBalance, body);
   }
 }

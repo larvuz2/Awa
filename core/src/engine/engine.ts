@@ -30,35 +30,80 @@
  * Pausing aborts the running turn's signal and holds new message turns until the user resumes;
  * scheduled and event wake-ups while paused are dropped rather than piled up. The paper market
  * ({@link tickMarket}) keeps settling what is already deployed, as a real market would.
+ *
+ * A live treasury's money is USDC in the user's own on-chain account, and it moves only through
+ * venues, which the engine reaches through its {@link VenueGateway} (`gateway`). Venue calls are
+ * asynchronous: the engine keeps each one on the user's books until it settles, so {@link Engine.idle}
+ * resolves only once every fill is written, and a strategy has at most one call in flight. A live
+ * {@link Engine.tick} reads the venues' marks instead of the paper market and writes the change in
+ * each position's value. Deposits and withdrawals are the user's, recorded through
+ * {@link Engine.trackDeposit}, {@link Engine.requestWithdrawal}, and {@link Engine.settleWithdrawal}
+ * from what the control plane's providers report; no tool reaches them. A pending withdrawal holds
+ * its amount out of what any move can use until custody reports it sent or failed.
+ *
+ * A venue call lives in memory, so a restart loses its answer: its decision stays `executing`,
+ * holding its amount, and its strategy is neither marked nor sold again. On startup the control
+ * plane lists those ({@link Engine.executingDecisions}, and the sales {@link Engine.pendingExits}),
+ * asks the venue what actually happened, and settles each ({@link Engine.settleEntry},
+ * {@link Engine.settleExit}) before the first tick, so nothing is counted or sold twice.
  * @module
  */
 import type { AwaEvent, AwaEventBody } from '../events.ts';
 import { applyEvent } from '../events.ts';
 import { CATALOG, defaultConnectors, planById } from '../catalog.ts';
-import { DEFAULT_POLICY } from '../risk.ts';
+import { DEFAULT_POLICY, paperOnlyDetail } from '../risk.ts';
 import { deriveTreasury, formatUsd } from '../treasury.ts';
 import type {
   AgentState,
+  Cents,
+  ChainId,
+  ChainTx,
   Connector,
   Decision,
+  Deposit,
+  DepositStatus,
+  Iso,
   Message,
   PlanId,
   Profile,
   RiskPolicy,
+  Strategy,
   Subscription,
+  Wallet,
+  Withdrawal,
   WorkspaceSnapshot,
 } from '../types.ts';
-import type { AgentRuntime, EngineApi, EngineTools, Store, ToolResult, Turn, TurnContext, TurnReason } from './contract.ts';
+import type {
+  AgentRuntime,
+  EngineApi,
+  EngineTools,
+  Store,
+  ToolResult,
+  Turn,
+  TurnContext,
+  TurnReason,
+  VenueAccess,
+  VenueGateway,
+} from './contract.ts';
 import { tickMarket, type MarketOptions, type TickResult } from './market.ts';
 import {
   EngineError,
+  applyMarks,
   decisionById,
+  enforceDailyLoss,
   executeDecision,
   goLive,
   enforceStopLoss,
   parseUserPolicyPatch,
   putStrategy,
   refreshTreasury,
+  pendingExitsOf,
+  planOf,
+  retryExits,
+  settleExecutingDecision,
+  settleStrandedExit,
+  treasuryNow,
+  type VenueOutcome,
   writeLedger,
   type OpsEnv,
 } from './ops.ts';
@@ -85,8 +130,13 @@ export interface EngineOptions {
   enforceComputeBudget?: boolean;
   /** The paper market's pace for {@link Engine.tick}. */
   market?: MarketOptions;
-  /** Told about failures that have no caller to throw to (a store write, a listener). */
+  /** Told about failures that have no caller to throw to (a store write, a listener, a venue). */
   onError?: (error: unknown, context: string) => void;
+  /**
+   * The venues a live treasury moves its capital through. Without one, a live strategy never
+   * executes (its decision is blocked), whatever the risk engine says; paper workspaces never use it.
+   */
+  gateway?: VenueGateway;
 }
 
 /** What the engine keeps per loaded user. */
@@ -110,6 +160,12 @@ interface UserState {
   beforeFlash: AgentState;
   /** The month (`YYYY-MM`) the user was last told the compute budget ran out. */
   budgetNotice?: string;
+  /** Venue calls in flight, which {@link Engine.idle} waits for. */
+  venueWork: Set<Promise<void>>;
+  /** Strategies with a venue call in flight. */
+  venueBusy: Set<string>;
+  /** Strategies to sell once their call in flight settles. */
+  venueClosing: Map<string, { status: Strategy['status']; description: string }>;
 }
 
 /** Events a runtime may publish through {@link TurnContext.emit}. */
@@ -124,6 +180,31 @@ const RUNTIME_EVENTS: ReadonlySet<AwaEventBody['type']> = new Set([
 
 /** The longest message a user may send, in characters. */
 const MAX_MESSAGE = 8000;
+
+/** The chains a wallet or withdrawal may name. */
+const CHAINS: ReadonlySet<ChainId> = new Set<ChainId>(['base', 'base-sepolia']);
+
+/** Where a deposit may be; the order is how far it has come. */
+const DEPOSIT_STATUSES: readonly DepositStatus[] = ['awaiting_payment', 'confirming', 'converting', 'credited', 'expired', 'failed'];
+
+/** An address on Base (or any EVM chain): 0x and forty hex digits. */
+const EVM_ADDRESS = /^0x[0-9a-fA-F]{40}$/;
+
+/** A short form of an address for a ledger line: `0x1234…abcd`. */
+function shortAddress(address: string): string {
+  return address.length > 12 ? `${address.slice(0, 6)}…${address.slice(-4)}` : address;
+}
+
+/**
+ * Checks a transaction a provider reported.
+ *
+ * @throws {EngineError} `invalid` when it is not a transaction on a chain AWA settles on.
+ */
+function checkTx(tx: ChainTx): void {
+  if (!CHAINS.has(tx.chain) || typeof tx.hash !== 'string' || !tx.hash || typeof tx.url !== 'string' || !tx.url.startsWith('https://')) {
+    throw new EngineError('invalid', 'A transaction names its chain, its hash, and an https explorer page');
+  }
+}
 
 /** An error a runtime sees when its turn's signal is aborted. */
 function abortError(): Error {
@@ -178,6 +259,7 @@ export class Engine implements EngineApi, EngineTools {
   private readonly enforceComputeBudget: boolean;
   private readonly market: MarketOptions;
   private readonly onError: (error: unknown, context: string) => void;
+  private readonly gateway: VenueGateway | undefined;
   private readonly users = new Map<string, UserState>();
   private readonly loading = new Map<string, Promise<UserState>>();
   private counter = 0;
@@ -195,6 +277,7 @@ export class Engine implements EngineApi, EngineTools {
     this.enforceComputeBudget = opts.enforceComputeBudget ?? true;
     this.market = opts.market ?? {};
     this.onError = opts.onError ?? (() => {});
+    this.gateway = opts.gateway;
   }
 
   /** The engine's current time. */
@@ -253,6 +336,32 @@ export class Engine implements EngineApi, EngineTools {
         this.onError(err, 'listener');
       }
     }
+  }
+
+  /**
+   * How the operations reach this user's venues: the engine's gateway, with the user's books of
+   * calls in flight.
+   *
+   * @returns `undefined` where no gateway is configured or the user is not loaded.
+   */
+  venueAccess(userId: string): VenueAccess | undefined {
+    const gateway = this.gateway;
+    const st = this.users.get(userId);
+    if (!gateway || !st) return undefined;
+    return {
+      gateway,
+      busy: st.venueBusy,
+      closing: st.venueClosing,
+      track: (work) => {
+        const kept = work.then(
+          () => this.flushQuietly(userId),
+          (err: unknown) => this.onError(err, 'venue'),
+        );
+        st.venueWork.add(kept);
+        void kept.finally(() => st.venueWork.delete(kept));
+      },
+      onError: (error, context) => this.onError(error, context),
+    };
   }
 
   // EngineApi
@@ -316,8 +425,39 @@ export class Engine implements EngineApi, EngineTools {
     await this.enqueue(st, reason, prompt, this.runtime);
   }
 
+  /**
+   * Advances the workspace's markets. On paper, the paper market settles ({@link tickNow}). On a
+   * live treasury with a gateway, the venues' marks are read and each position's change in value is
+   * written as verified income or loss, then the daily loss limit and YOLO mode's stop loss are
+   * checked, and positions that should be cash but whose sale failed are offered to the venue again.
+   * A gateway that fails to answer is reported to `onError` and changes nothing. First, a plan paid
+   * from the balance whose month has run out ends ({@link expirePlan}).
+   */
   async tick(userId: string): Promise<void> {
-    this.tickNow(await this.load(userId));
+    const st = await this.load(userId);
+    if (this.expirePlan(st)) await this.flush(userId);
+    if (st.snap.treasury.mode === 'paper' || !this.gateway) {
+      this.tickNow(st);
+      return;
+    }
+    const env = this.env(userId);
+    let marks: Awaited<ReturnType<VenueGateway['marks']>> = [];
+    try {
+      marks = await this.gateway.marks(userId);
+    } catch (err) {
+      this.onError(err, 'venue marks');
+    }
+    const result = applyMarks(env, marks);
+    if (result.entries > 0) {
+      if (result.incomeCents > result.lossCents) this.flashIncome(st);
+      enforceDailyLoss(env);
+      enforceStopLoss(env);
+    } else {
+      const last = st.snap.equity.at(-1);
+      if (!last || this.now().getTime() - Date.parse(last.at) >= 3_600_000) refreshTreasury(env, true);
+    }
+    retryExits(env);
+    await this.flush(userId);
   }
 
   async setPaused(userId: string, paused: boolean): Promise<boolean> {
@@ -398,13 +538,29 @@ export class Engine implements EngineApi, EngineTools {
 
   async deposit(userId: string, amountCents: number, ref: string, opts: { live?: boolean } = {}): Promise<void> {
     await this.load(userId);
+    this.credit(userId, amountCents, ref, { live: opts.live === true });
+    await this.flush(userId);
+  }
+
+  /**
+   * Writes a confirmed deposit once per `ref`, taking a paper workspace live on its first real one.
+   *
+   * @returns Whether it was written now (false when the `ref` was already credited).
+   * @throws {EngineError} `invalid` for an amount that is not a positive number of cents.
+   */
+  private credit(userId: string, amountCents: number, ref: string, opts: { live: boolean; tx?: ChainTx; description?: string }): boolean {
     if (!Number.isSafeInteger(amountCents) || amountCents <= 0) throw new EngineError('invalid', 'A deposit is a positive number of cents');
+    if (!ref) throw new EngineError('invalid', 'A deposit names its provider reference');
     const id = `dep_${ref}`;
-    if (this.snapshot(userId).ledger.some((e) => e.id === id)) return this.flush(userId);
+    if (this.snapshot(userId).ledger.some((e) => e.id === id)) return false;
     const env = this.env(userId);
     const yoloWasOn = this.snapshot(userId).policy.autopilot;
-    const wentLive = opts.live === true && goLive(env);
-    writeLedger(env, { id, kind: 'deposit', amountCents, description: `Deposit of ${formatUsd(amountCents)}`, verified: true }, { point: true });
+    const wentLive = opts.live && goLive(env);
+    writeLedger(
+      env,
+      { id, kind: 'deposit', amountCents, description: opts.description ?? `Deposit of ${formatUsd(amountCents)}`, verified: true, ...(opts.tx ? { tx: opts.tx } : {}) },
+      { point: true },
+    );
     if (wentLive) {
       const s = this.snapshot(userId);
       this.emit(userId, {
@@ -414,11 +570,12 @@ export class Engine implements EngineApi, EngineTools {
           at: this.now().toISOString(),
           role: 'agent',
           text:
-            `You're live. Your ${formatUsd(amountCents)} deposit is in the treasury, and from here every number is real money.\n\n` +
+            `You're live. Your ${formatUsd(amountCents)} deposit is in the treasury as digital dollars (${CATALOG.settlement.asset} on Base), and from here every number is real money.\n\n` +
             `I closed the paper strategies and retired the paper balance; their full history stays in the money log. ` +
-            `With real money, every move I propose waits for your approval. ` +
+            `With real money I work only through the venues AWA runs (savings, Ether, Bitcoin), and every move I propose waits for your approval. ` +
             (yoloWasOn ? `I turned YOLO mode off for the switch to real money; turn it back on in Settings if you want me to run without asking. ` : '') +
-            `${Math.round(s.policy.protectedFraction * 100)}% of the treasury stays protected.`,
+            `${Math.round(s.policy.protectedFraction * 100)}% of the treasury stays protected.` +
+            (planOf(s).live ? '' : `\n\n${paperOnlyDetail(planOf(s))}. Until then your money waits in cash, untouched; you can pay for a plan from the balance.`),
           tools: [],
           subagentIds: [],
           decisionIds: [],
@@ -426,7 +583,7 @@ export class Engine implements EngineApi, EngineTools {
         },
       });
     }
-    await this.flush(userId);
+    return true;
   }
 
   async setPlan(userId: string, planId: PlanId, status: Subscription['status'], renewsAt?: string): Promise<void> {
@@ -444,6 +601,204 @@ export class Engine implements EngineApi, EngineTools {
       },
     });
     await this.flush(userId);
+  }
+
+  async setWallet(userId: string, wallet: Wallet): Promise<void> {
+    await this.load(userId);
+    if (!CHAINS.has(wallet.chain) || !EVM_ADDRESS.test(wallet.address)) {
+      throw new EngineError('invalid', 'A wallet is an address of 0x and forty hex digits on Base');
+    }
+    const current = this.snapshot(userId).wallet;
+    if (current && (current.address.toLowerCase() !== wallet.address.toLowerCase() || current.chain !== wallet.chain)) {
+      throw new EngineError('conflict', 'This workspace already has an on-chain account; it is never replaced');
+    }
+    if (!current || current.custody !== wallet.custody) this.emit(userId, { type: 'wallet.updated', wallet: current ? { ...current, custody: wallet.custody } : wallet });
+    await this.flush(userId);
+  }
+
+  /**
+   * {@link EngineApi.trackDeposit}. A deposit is matched to the one already recorded by its `ref`
+   * (keeping that record's id); once `credited`, later reports of it change nothing, and a report
+   * that would move it back to an earlier status is ignored. The credit's ledger entry is
+   * `dep_<ref>`, so a deposit can be credited once however it arrives.
+   *
+   * @throws {EngineError} `invalid` for a report without a `ref` or with an unknown status, or a
+   *   `credited` one whose `creditedCents` is not a positive number of cents.
+   */
+  async trackDeposit(userId: string, deposit: Deposit): Promise<Deposit> {
+    await this.load(userId);
+    if (typeof deposit.ref !== 'string' || !deposit.ref) throw new EngineError('invalid', 'A deposit names its provider reference');
+    const rank = DEPOSIT_STATUSES.indexOf(deposit.status);
+    if (rank === -1) throw new EngineError('invalid', `Unknown deposit status ${String(deposit.status)}`);
+    if (deposit.tx) checkTx(deposit.tx);
+    const existing = (this.snapshot(userId).deposits ?? []).find((d) => d.ref === deposit.ref);
+    if (existing?.status === 'credited') {
+      await this.flush(userId);
+      return existing;
+    }
+    if (existing && DEPOSIT_STATUSES.indexOf(existing.status) > rank && deposit.status !== 'credited') {
+      await this.flush(userId);
+      return existing;
+    }
+    const next: Deposit = { ...existing, ...deposit, id: existing?.id ?? (deposit.id || this.id('dep')), at: existing?.at ?? deposit.at };
+    if (next.status === 'credited') {
+      const cents = next.creditedCents;
+      if (cents === undefined || !Number.isSafeInteger(cents) || cents <= 0) throw new EngineError('invalid', 'A credited deposit says how many cents settled');
+      this.emit(userId, { type: 'deposit.updated', deposit: next });
+      const paid = next.asset === CATALOG.settlement.asset ? '' : ` (${String(next.asset)}, settled as ${CATALOG.settlement.asset})`;
+      this.credit(userId, cents, next.ref, { live: true, tx: next.tx, description: `Deposit of ${formatUsd(cents)}${paid}` });
+    } else if (JSON.stringify(existing) !== JSON.stringify(next)) {
+      this.emit(userId, { type: 'deposit.updated', deposit: next });
+    }
+    await this.flush(userId);
+    return next;
+  }
+
+  /**
+   * {@link EngineApi.requestWithdrawal}. The cash outside strategies is the treasury's total less
+   * what is deployed and what is already held (an entry waiting on its venue's fill). The address
+   * must be on the chain the agent's account is on.
+   */
+  async requestWithdrawal(userId: string, req: { amountCents: Cents; address: string; chain: Withdrawal['chain'] }): Promise<Withdrawal> {
+    await this.load(userId);
+    const s = this.snapshot(userId);
+    if (!Number.isSafeInteger(req.amountCents) || req.amountCents <= 0) throw new EngineError('invalid', 'A withdrawal is a positive number of cents');
+    if (s.treasury.mode !== 'live') throw new EngineError('invalid', 'Paper money cannot be withdrawn: the treasury holds no real money yet');
+    const chain = s.wallet?.chain ?? CATALOG.settlement.chain;
+    if (req.chain !== chain) throw new EngineError('invalid', `Withdrawals are sent as USDC on ${chain}`);
+    if (typeof req.address !== 'string' || !EVM_ADDRESS.test(req.address)) throw new EngineError('invalid', 'The address is 0x and forty hex digits');
+    if ((s.withdrawals ?? []).some((w) => w.status === 'pending' || w.status === 'sending')) {
+      throw new EngineError('invalid', 'Another withdrawal is still on its way; wait until it is sent');
+    }
+    const t = treasuryNow(this.env(userId));
+    const outside = t.totalCents - t.deployedCents - (t.heldCents ?? 0);
+    if (req.amountCents > outside) {
+      throw new EngineError('invalid', `Only ${formatUsd(Math.max(0, outside))} is outside strategies; release capital first to withdraw more`);
+    }
+    const withdrawal: Withdrawal = {
+      id: this.id('wd'),
+      at: this.now().toISOString(),
+      amountCents: req.amountCents,
+      address: req.address,
+      chain: req.chain,
+      status: 'pending',
+    };
+    this.emit(userId, { type: 'withdrawal.updated', withdrawal });
+    refreshTreasury(this.env(userId));
+    await this.flush(userId);
+    return withdrawal;
+  }
+
+  /**
+   * {@link EngineApi.settleWithdrawal}. Repeating the outcome a withdrawal already has changes
+   * nothing, so custody may report it twice; any other change to a sent or failed withdrawal is a
+   * `conflict`. The ledger entry of a sent withdrawal is `wd_<id>`, written once.
+   *
+   * @throws {EngineError} `not_found` for an unknown withdrawal, `conflict` for a settled one,
+   *   `invalid` for a transaction that is not one.
+   */
+  async settleWithdrawal(
+    userId: string,
+    withdrawalId: string,
+    outcome: { status: 'sending' } | { status: 'sent'; tx: ChainTx } | { status: 'failed'; error: string },
+  ): Promise<Withdrawal> {
+    await this.load(userId);
+    const w = (this.snapshot(userId).withdrawals ?? []).find((x) => x.id === withdrawalId);
+    if (!w) throw new EngineError('not_found', `No withdrawal ${withdrawalId}`);
+    if (w.status === outcome.status) {
+      await this.flush(userId);
+      return w;
+    }
+    if (w.status === 'sent' || w.status === 'failed') throw new EngineError('conflict', `This withdrawal is already ${w.status}`);
+    const env = this.env(userId);
+    let next: Withdrawal;
+    if (outcome.status === 'sending') {
+      if (w.status !== 'pending') throw new EngineError('conflict', `This withdrawal is ${w.status}`);
+      next = { ...w, status: 'sending' };
+      this.emit(userId, { type: 'withdrawal.updated', withdrawal: next });
+    } else if (outcome.status === 'sent') {
+      checkTx(outcome.tx);
+      next = { ...w, status: 'sent', tx: outcome.tx };
+      const id = `wd_${w.id}`;
+      if (!this.snapshot(userId).ledger.some((e) => e.id === id)) {
+        writeLedger(
+          env,
+          { id, kind: 'withdrawal', amountCents: -w.amountCents, description: `Withdrawal of ${formatUsd(w.amountCents)} to ${shortAddress(w.address)}`, verified: true, tx: outcome.tx },
+          { quiet: true },
+        );
+      }
+      this.emit(userId, { type: 'withdrawal.updated', withdrawal: next });
+      refreshTreasury(env, true);
+    } else {
+      next = { ...w, status: 'failed', error: oneLine(outcome.error || 'custody gave no reason', 200) };
+      this.emit(userId, { type: 'withdrawal.updated', withdrawal: next });
+      refreshTreasury(env);
+    }
+    await this.flush(userId);
+    return next;
+  }
+
+  /**
+   * {@link EngineApi.payPlanFromBalance}. The entry's id is `plan_<plan>_<renewsAt>`, so paying the
+   * same month twice charges once; a plan already active through `renewsAt` or later is a
+   * `conflict`.
+   *
+   * @throws {EngineError} `invalid` for an unknown or free plan, a paper workspace, a `renewsAt`
+   *   that is not a future time, or cash outside strategies that does not cover the price.
+   */
+  async payPlanFromBalance(userId: string, planId: PlanId, renewsAt: Iso): Promise<void> {
+    await this.load(userId);
+    const plan = planById(planId);
+    if (plan.id !== planId || plan.priceMonthlyCents <= 0) throw new EngineError('invalid', `${String(planId)} is not a paid plan`);
+    const until = Date.parse(renewsAt);
+    if (!Number.isFinite(until) || until <= this.now().getTime()) throw new EngineError('invalid', 'A paid month renews at a future time');
+    const s = this.snapshot(userId);
+    if (s.treasury.mode !== 'live') throw new EngineError('invalid', 'Only a live treasury can pay for a plan');
+    const id = `plan_${plan.id}_${new Date(until).toISOString()}`;
+    if (s.ledger.some((e) => e.id === id)) return this.flush(userId);
+    const paidUntil = s.subscription.renewsAt ? Date.parse(s.subscription.renewsAt) : Number.NaN;
+    if (s.subscription.planId === plan.id && s.subscription.status === 'active' && paidUntil >= until) {
+      throw new EngineError('conflict', `${plan.name} is already paid through ${s.subscription.renewsAt ?? ''}`);
+    }
+    const env = this.env(userId);
+    const t = treasuryNow(env);
+    const outside = t.totalCents - t.deployedCents - (t.heldCents ?? 0);
+    if (plan.priceMonthlyCents > outside) {
+      throw new EngineError('invalid', `${plan.name} costs ${formatUsd(plan.priceMonthlyCents)}, and only ${formatUsd(Math.max(0, outside))} is outside strategies`);
+    }
+    writeLedger(env, { id, kind: 'fee', amountCents: -plan.priceMonthlyCents, description: `${plan.name} plan, one month, paid from the balance`, verified: true }, { point: true });
+    const sub = this.snapshot(userId).subscription;
+    this.emit(userId, {
+      type: 'subscription.updated',
+      subscription: { ...sub, planId: plan.id, status: 'active', renewsAt: new Date(until).toISOString(), computeBudgetCents: plan.computeBudgetCents },
+    });
+    await this.flush(userId);
+  }
+
+  async executingDecisions(userId: string): Promise<Decision[]> {
+    const st = await this.load(userId);
+    return st.snap.decisions.filter((d) => d.status === 'executing' && !(d.strategyId && st.venueBusy.has(d.strategyId)));
+  }
+
+  async settleEntry(userId: string, decisionId: string, outcome: VenueOutcome): Promise<Decision> {
+    await this.load(userId);
+    if ('fill' in outcome && outcome.fill.tx) checkTx(outcome.fill.tx);
+    const d = settleExecutingDecision(this.env(userId), decisionId, outcome);
+    await this.flush(userId);
+    return d;
+  }
+
+  async pendingExits(userId: string): Promise<Strategy[]> {
+    await this.load(userId);
+    return pendingExitsOf(this.env(userId));
+  }
+
+  async settleExit(userId: string, strategyId: string, outcome: VenueOutcome): Promise<Strategy> {
+    await this.load(userId);
+    if ('fill' in outcome && outcome.fill.tx) checkTx(outcome.fill.tx);
+    const st = settleStrandedExit(this.env(userId), strategyId, outcome);
+    await this.flush(userId);
+    return st;
   }
 
   async flush(userId: string): Promise<void> {
@@ -512,15 +867,65 @@ export class Engine implements EngineApi, EngineTools {
     return snap;
   }
 
-  /** Resolves once the user's queued turns and store writes are all done. */
+  /** Resolves once the user's queued turns, venue calls, and store writes are all done. */
   async idle(userId: string): Promise<void> {
     const st = await this.load(userId);
     let turns: Promise<void>;
     do {
       turns = st.turns;
       await turns;
-    } while (turns !== st.turns);
+      while (st.venueWork.size > 0) await Promise.all([...st.venueWork]);
+    } while (turns !== st.turns || st.venueWork.size > 0);
     await this.flush(userId);
+  }
+
+  /**
+   * Ends a plan paid from the balance once its month is over and no newer month was paid: the
+   * subscription goes back to the free plan, `canceled`, and the agent says so. Nothing is charged
+   * on its own; the user renews by paying again, and stops paying by not renewing. A subscription
+   * whose month came from anywhere else (a card through Stripe) is the billing provider's to end.
+   * Positions stay where they are; the `Plan` check stops new moves until a live plan is paid.
+   *
+   * @returns Whether the plan ended now.
+   */
+  private expirePlan(st: UserState): boolean {
+    const sub = st.snap.subscription;
+    if (sub.planId === 'free' || !sub.renewsAt || sub.status === 'canceled') return false;
+    const until = Date.parse(sub.renewsAt);
+    if (!Number.isFinite(until) || until > this.now().getTime()) return false;
+    const paidId = `plan_${sub.planId}_${new Date(until).toISOString()}`;
+    if (!st.snap.ledger.some((e) => e.id === paidId)) return false;
+    const ended = planById(sub.planId);
+    const free = planById('free');
+    this.emit(st.userId, {
+      type: 'subscription.updated',
+      subscription: { ...sub, planId: free.id, status: 'canceled', renewsAt: undefined, computeBudgetCents: free.computeBudgetCents },
+    });
+    this.emit(st.userId, {
+      type: 'message.created',
+      message: {
+        id: this.id('msg'),
+        at: this.now().toISOString(),
+        role: 'agent',
+        text:
+          `Your ${ended.name} month ended, and nothing renews on its own, so you're on ${free.name} now. ` +
+          `What's already in venues stays put, but I won't move real money again until you pay for another month from the balance.`,
+        tools: [],
+        subagentIds: [],
+        decisionIds: [],
+        done: true,
+      },
+    });
+    return true;
+  }
+
+  /** {@link flush} for work no caller awaits: a failure goes to `onError` instead of a rejection. */
+  private async flushQuietly(userId: string): Promise<void> {
+    try {
+      await this.flush(userId);
+    } catch (err) {
+      this.onError(err, 'flush');
+    }
   }
 
   /** Whether a turn is running for the user now. */
@@ -557,7 +962,7 @@ export class Engine implements EngineApi, EngineTools {
 
   /** The operations environment of a user. */
   private env(userId: string): OpsEnv {
-    return { tools: this, userId, id: (p) => this.id(p), now: () => this.now() };
+    return { tools: this, userId, id: (p) => this.id(p), now: () => this.now(), venue: this.venueAccess(userId) };
   }
 
   /** Loads a user once, however many callers ask at the same time. */
@@ -591,6 +996,9 @@ export class Engine implements EngineApi, EngineTools {
       turns: Promise.resolve(),
       market: createRng(hashSeed(`${this.seed}:${userId}:${snap.seq ?? 0}`)),
       beforeFlash: 'idle',
+      venueWork: new Set(),
+      venueBusy: new Set(),
+      venueClosing: new Map(),
     };
     if (snap.paused) {
       let resolve = (): void => {};
@@ -654,6 +1062,7 @@ export class Engine implements EngineApi, EngineTools {
             `Here's how I work: I research opportunities, size each one against your risk policy, and execute small moves ` +
             `on my own. Anything above ${formatUsd(policy.autoApproveLimitCents)} waits for your approval, ` +
             `${Math.round(policy.protectedFraction * 100)}% of the treasury stays protected, and only verified results count as earnings.\n\n` +
+            `When you're ready for real money, fund me with USDC, ETH, BTC, or another coin we accept: it settles as digital dollars in my own account, and you can withdraw it to your own address whenever you want it back.\n\n` +
             `Ask me "what are you working on?" or "find opportunities" to start a research cycle.`,
           tools: [],
           subagentIds: [],

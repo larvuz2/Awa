@@ -5,7 +5,8 @@
  */
 
 /**
- * The hero: the brand's headline, the plain-words promise, the three actions, the trust line, and
+ * The hero: the brand's headline, the plain-words promise (fund it in crypto, watch it work), the
+ * three actions, the trust line with the coins it takes, and
  * the visual that answers "what will I see?" first: the big mark with the sunrise rising beneath it,
  * and the live earnings card floating over it, with two small cards for what the agent decided and
  * whom it spawned.
@@ -17,8 +18,12 @@ import { AwaMark } from '../../motion/index.ts';
 import { GithubMark, SunriseGlow } from '../components/Brand.tsx';
 import { CtaLink } from '../components/Button.tsx';
 import { EarningsCard } from '../components/EarningsCard.tsx';
+import { CoinIcon } from '../../shared/CoinIcon.tsx';
 import { PAPER_CAPITAL } from '../format.ts';
 import { APP_URL, GITHUB_URL } from '../links.ts';
+
+/** The coins the trust line shows, in the order the app offers them. */
+const COINS = ['BTC', 'ETH', 'USDC', 'USDT', 'SOL'];
 
 /**
  * Renders the hero section.
@@ -47,7 +52,7 @@ export function Hero() {
             An AI wealth company that works for you <span className="awa-gradient-text">24/7.</span>
           </h1>
           <p className="mt-6 max-w-xl text-lg leading-relaxed text-pretty text-midnight/65 sm:text-xl">
-            Your own AI agent finds ways to make money, does the work, and shows you every dollar — while you sleep.
+            Send it Bitcoin, Ether, or digital dollars. Your own AI agent puts the money to work around the clock, inside limits you set, and shows you every dollar.
           </p>
 
           <div className="mt-9 flex flex-wrap items-center gap-3">
@@ -70,8 +75,20 @@ export function Hero() {
             </a>
           </div>
 
-          <ul className="mt-7 flex flex-wrap gap-x-5 gap-y-2 text-sm text-midnight/60">
-            {[`Start with ${PAPER_CAPITAL} in paper money`, 'No card needed', 'You approve real money'].map((t) => (
+          <div className="mt-7 flex flex-wrap items-center gap-x-3 gap-y-2 text-sm text-midnight/65">
+            <span className="flex gap-1" aria-hidden="true">
+              {COINS.map((c) => (
+                <CoinIcon key={c} asset={c} className="size-7" />
+              ))}
+            </span>
+            <p>
+              <span className="font-semibold text-midnight">Fund with Bitcoin, Ether, or digital dollars</span>
+              <span className="text-midnight/35"> · </span>
+              No bank, no forms
+            </p>
+          </div>
+          <ul className="mt-3 flex flex-wrap gap-x-5 gap-y-2 text-sm text-midnight/55">
+            {[`Watch it work with ${PAPER_CAPITAL} in paper money first`, 'You approve real money', 'Withdraw any time'].map((t) => (
               <li key={t} className="flex items-center gap-1.5">
                 <Check className="size-4 text-violet" strokeWidth={2.5} aria-hidden="true" />
                 {t}
@@ -106,7 +123,7 @@ function HeroVisual() {
       </div>
 
       <FloatingCard className="top-[40%]" icon={<ShieldCheck className="size-3.5 text-violet" />} kicker="Risk engine">
-        <p className="mt-1.5 text-sm leading-snug font-semibold text-midnight">Launch wedding planner listing</p>
+        <p className="mt-1.5 text-sm leading-snug font-semibold text-midnight">Buy $64 of Ether on Base</p>
         <div className="mt-2.5 flex items-center gap-2 text-xs">
           <span className="flex gap-1">
             {[0, 1, 2, 3, 4].map((i) => (
@@ -124,7 +141,7 @@ function HeroVisual() {
           <AwaMark motion="chromatic" className="w-9 text-midnight" />
           <div>
             <p className="text-sm font-semibold text-midnight">Market Scout</p>
-            <p className="text-xs text-midnight/55">Found 3 niches · done</p>
+            <p className="text-xs text-midnight/55">Found a 5.1% savings vault · done</p>
           </div>
         </div>
       </FloatingCard>

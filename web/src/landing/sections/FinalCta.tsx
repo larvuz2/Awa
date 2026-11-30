@@ -32,7 +32,7 @@ export function FinalCta() {
         Your agent is ready when you are.
       </h2>
       <p className="mx-auto mt-5 max-w-xl text-lg leading-relaxed text-white/65">
-        Give it {PAPER_CAPITAL} in paper money and a goal tonight. See what it did by morning.
+        Give it {PAPER_CAPITAL} in paper money and a goal tonight. See what it did by morning. Fund it with crypto when you’re ready.
       </p>
       <div className="mt-9 flex flex-wrap justify-center gap-3">
         <CtaLink href={APP_URL} variant="primary-dark" size="lg">
@@ -44,7 +44,7 @@ export function FinalCta() {
           Star on GitHub
         </CtaLink>
       </div>
-      <p className="mt-6 text-sm text-white/45">No card needed · Paper mode first · Cancel anytime</p>
+      <p className="mt-6 text-sm text-white/45">No bank, no forms · Paper mode first · Withdraw any time</p>
     </section>
   );
 }

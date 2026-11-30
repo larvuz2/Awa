@@ -1,8 +1,10 @@
 # Deploying AWA
 
-A deployment has four parts: a Supabase project (accounts and the database), the control plane on Google Cloud Run,
-the site on Netlify, and Stripe for billing. Set them up in this order: the control plane needs the Supabase project,
-the site needs the control plane's address, and Stripe needs both.
+A deployment has five parts: a Supabase project (accounts and the database), the control plane on Google Cloud Run,
+the site on Netlify, Stripe for subscription billing, and the crypto rails for real money (Coinbase Developer
+Platform for custody, a Base RPC endpoint, and NOWPayments for deposits in other coins). Set them up in this order:
+the control plane needs the Supabase project, the site needs the control plane's address, and Stripe and the rails
+need both. Without step 5 every workspace stays on paper.
 
 Throughout, `<site>` is the site's address (for example `https://awa.example`) and `<api>` is the control plane's
 (for example `https://api.awa.example`, or the `run.app` address Cloud Run prints).
@@ -57,6 +59,13 @@ printf '%s' 'sk-ant-...'     | gcloud secrets create awa-anthropic-api-key   --d
 printf '%s' 'sk_live_...'    | gcloud secrets create awa-stripe-secret-key   --data-file=-
 printf '%s' 'whsec_...'      | gcloud secrets create awa-stripe-webhook-secret --data-file=-
 openssl rand -base64 48 | tr -d '\n' | gcloud secrets create awa-cron-secret --data-file=-
+# Step 5, real money:
+printf '%s' '<CDP key id>'       | gcloud secrets create awa-cdp-api-key-id     --data-file=-
+printf '%s' '<CDP key secret>'   | gcloud secrets create awa-cdp-api-key-secret --data-file=-
+printf '%s' '<CDP wallet secret>'| gcloud secrets create awa-cdp-wallet-secret  --data-file=-
+printf '%s' 'https://...'        | gcloud secrets create awa-base-rpc-url       --data-file=-
+printf '%s' '<NOWPayments key>'  | gcloud secrets create awa-nowpayments-api-key    --data-file=-
+printf '%s' '<IPN secret>'       | gcloud secrets create awa-nowpayments-ipn-secret --data-file=-
 ```
 
 The Stripe webhook secret comes from step 4; create that secret then, and redeploy. Let the service's runtime account
@@ -110,8 +119,13 @@ Why these flags:
   reconnects with `Last-Event-ID` and loses nothing.
 - `--memory 2Gi`: each turn of the Agent SDK runs its own child process.
 
+For real money (step 5), add `AWA_CHAIN` (and `AWA_USDC_VAULT`, `AWA_REVENUE_ADDRESS`, `AWA_API_URL`) to
+`--set-env-vars` and the step-5 secrets to `--set-secrets`, for example
+`CDP_API_KEY_ID=awa-cdp-api-key-id:latest,CDP_API_KEY_SECRET=awa-cdp-api-key-secret:latest,CDP_WALLET_SECRET=awa-cdp-wallet-secret:latest,BASE_RPC_URL=awa-base-rpc-url:latest`
+and the two NOWPayments secrets; grant the runtime account `secretAccessor` on each, as above.
+
 The deploy prints the service's address: that is `<api>`. Check it with `curl <api>/v1/health`, which reports which
-integrations are on (`runtime`, `store`, `billing`).
+integrations are on (`runtime`, `store`, `billing`, `custody`, `deposits`, `chain`).
 
 ### Configuration
 
@@ -123,6 +137,16 @@ integrations are on (`runtime`, `store`, `billing`).
 | `ANTHROPIC_API_KEY` | The Anthropic API key the agent runs on (secret); without it the agent is the scripted runtime |
 | `ANTHROPIC_BASE_URL` | A gateway in front of the Anthropic API, where there is one |
 | `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET` | Stripe's keys (secrets); without them checkout is off |
+| `CDP_API_KEY_ID`, `CDP_API_KEY_SECRET`, `CDP_WALLET_SECRET` | Coinbase Developer Platform's keys (secrets); all three turn custody, and so real money, on |
+| `AWA_CHAIN` | `base-sepolia` (the testnet) unless set to `base` |
+| `BASE_RPC_URL` | The Base JSON-RPC endpoint for `AWA_CHAIN` (secret, since it usually carries a key); the public endpoint unless set |
+| `CDP_PAYMASTER_URL` | The paymaster that pays gas on mainnet (secret if it carries a key) |
+| `AWA_USDC_VAULT` | The ERC-4626 USDC vault of the savings venue; without it the venue is unavailable |
+| `AWA_REVENUE_ADDRESS` | Where plan payments from the balance are sent, as USDC |
+| `NOWPAYMENTS_API_KEY`, `NOWPAYMENTS_IPN_SECRET` | NOWPayments' keys (secrets); deposits in other coins, mainnet only |
+| `NOWPAYMENTS_PAYOUT_CURRENCY` | NOWPayments' ticker for USDC on Base, `usdcbase` unless set |
+| `AWA_API_URL` | `<api>`, so each payment names `<api>/v1/crypto/webhook` as its notification address |
+| `DISABLE_CDP_USAGE_TRACKING`, `DISABLE_CDP_ERROR_REPORTING` | `true` to stop the CDP SDK reporting usage and errors to Coinbase |
 | `AWA_CRON_SECRET` | The secret Cloud Scheduler sends (secret); without it the cron route is off |
 | `AWA_MODEL` | The principal agent's model, `claude-opus-5-5` unless set |
 | `AWA_SUBAGENT_MODEL` | The specialists' model where a specialist's definition names none, `sonnet` unless set |
@@ -214,9 +238,7 @@ Checkout only.
    - `customer.subscription.deleted`
    - `invoice.paid`
 
-   and also `checkout.session.async_payment_succeeded`, which is how a payment method that settles later (a bank
-   debit) completes a deposit, and `customer.subscription.created`. The control plane handles both; without the first,
-   a delayed payment is never credited.
+   and also `customer.subscription.created`.
 
    Copy its signing secret (`whsec_...`) into `awa-stripe-webhook-secret`, and redeploy the control plane so it reads
    both. Every webhook is verified against that secret; an event with a bad signature is refused.
@@ -227,8 +249,7 @@ Checkout only.
    (`awa_pro_monthly`, `awa_max_monthly`), and finds them by that key. To change a price, change `catalog.json` and
    deploy. Never put a Stripe price id in code or configuration.
 
-Payment methods: everything enabled in Stripe's Payment methods settings appears in checkout automatically (cards,
-wallets, Link, bank debits, and digital-dollar/stablecoin payments where Stripe supports them) — no code change needed.
+Stripe bills plan subscriptions only. It never funds a treasury: money for the agent comes in through step 5.
 
 To test webhooks against a local control plane, use the Stripe CLI:
 
@@ -238,6 +259,75 @@ stripe listen --forward-to localhost:8787/v1/stripe/webhook
 
 and put the signing secret it prints in `STRIPE_WEBHOOK_SECRET`.
 
+## 5. Real money: USDC on Base
+
+Real money in AWA is USDC on Base. Each user's agent has its own on-chain account, a Coinbase Developer Platform (CDP)
+smart account the control plane opens on the user's first visit to their wallet. Deposits settle there as USDC; the
+agent moves capital only through the platform's venues (an ERC-4626 USDC savings vault, swaps into ETH and Bitcoin);
+withdrawals go out as USDC to an address the user gives. The keys below stay in the control plane: the agent's
+process never receives them, and no tool of the agent reaches a deposit or a withdrawal.
+
+Do everything on **Base Sepolia** (the testnet, `AWA_CHAIN` unset) first, and switch to `base` only once a deposit, a
+vault entry, and a withdrawal have worked there.
+
+### Coinbase Developer Platform
+
+1. Create a project at [portal.cdp.coinbase.com](https://portal.cdp.coinbase.com).
+2. Under **API Keys**, create a **Secret API key**. Its id and secret are `CDP_API_KEY_ID` and `CDP_API_KEY_SECRET`.
+3. Under **Server Wallet** (Wallet API v2), generate the **wallet secret**: `CDP_WALLET_SECRET`. It authorizes every
+   account and signing request; it is shown once, so store it in Secret Manager at once.
+4. Gas. On Base Sepolia CDP sponsors every smart-account operation, so nothing is needed. On Base mainnet, open
+   **Paymaster**, enable it for Base, allowlist the contracts the accounts call (USDC, the vault in `AWA_USDC_VAULT`,
+   and CDP's swap contracts), set a spending limit, and copy its endpoint into `CDP_PAYMASTER_URL` (or configure the
+   paymaster in the Portal, which then applies without the variable). Without one, each account pays its own gas in
+   ETH.
+5. Set `DISABLE_CDP_USAGE_TRACKING=true` and `DISABLE_CDP_ERROR_REPORTING=true` unless you want the SDK to report to
+   Coinbase.
+
+Accounts are named from a hash of the user's id (`awa-…`), so opening one is idempotent across restarts and
+instances, and CDP never sees the id itself. On Base Sepolia, fund a test wallet with test USDC from
+[Circle's faucet](https://faucet.circle.com) (the address is on the app's wallet page, or `GET <api>/v1/wallet`).
+
+### A Base RPC endpoint
+
+The control plane reads the chain itself (deposits arriving, vault positions, the transfers of each transaction), so
+it needs a JSON-RPC endpoint for the chain: Coinbase's own (CDP Portal, **Node**), Alchemy, QuickNode, or any other.
+Put its URL in `BASE_RPC_URL` (a secret: the URL usually carries a key). Without it the chain's public endpoint is
+used, which is rate-limited and only for development. Use a Sepolia endpoint on the testnet and a mainnet one on
+`base`.
+
+### The savings vault
+
+`AWA_USDC_VAULT` is the ERC-4626 vault the `usdc-yield` venue lends USDC in on `AWA_CHAIN`: a Morpho vault or an
+Aave-based ERC-4626 wrapper whose asset is USDC. There is no default: choose one, check its asset, curator, and
+liquidity, and set its address. The control plane checks the vault's `asset()` is USDC before using it; without one,
+the venue reports itself unavailable and decisions for it are blocked. The swap venues run on mainnet only (CDP's swap
+API does not serve Base Sepolia).
+
+### NOWPayments (mainnet)
+
+NOWPayments takes deposits in BTC, ETH, SOL, USDT, and USDC on other chains and pays each one out to the user's own
+wallet as USDC on Base. It pays out on mainnet only, so invoices are offered only with `AWA_CHAIN=base`; on the
+testnet, deposits are direct USDC transfers.
+
+1. Create an account at [nowpayments.io](https://nowpayments.io) and, under **Store Settings**, create an API key
+   (`NOWPAYMENTS_API_KEY`).
+2. Under **Payment Settings**, generate the **IPN secret key** (`NOWPAYMENTS_IPN_SECRET`) and set the IPN callback URL
+   to `<api>/v1/crypto/webhook`. Set `AWA_API_URL=<api>` as well, so each payment names that address itself.
+3. Under **Payout wallets**, add a USDC on Base payout wallet (any of yours): the account needs one, but each payment
+   overrides it with the user's own wallet (`payout_address`), so deposits never pass through it.
+4. Check the payout coin's ticker with `curl -H "x-api-key: $KEY" https://api.nowpayments.io/v1/currencies` and set
+   `NOWPAYMENTS_PAYOUT_CURRENCY` if it is not `usdcbase`.
+
+Every notification is checked against the IPN secret (HMAC-SHA512 of the sorted body) and refused with 401 when it
+does not match. Even a verified one only names the payment: its state is read back from NOWPayments, and the amount
+credited is the USDC its payout transaction actually delivered to the wallet, read from the chain, once.
+
+### Revenue
+
+Plans can be paid from the balance (`POST /v1/billing/pay-from-balance`). Set `AWA_REVENUE_ADDRESS` to the address
+those payments are sent to as USDC; without it the ledger records the fee and the USDC stays in the user's account.
+
 ## Checklist
 
 - [ ] Supabase: migrations run, email magic link and Google on, Site URL `<site>`, redirect `<site>/app/`.
@@ -245,4 +335,8 @@ and put the signing secret it prints in `STRIPE_WEBHOOK_SECRET`.
       `<api>/v1/health` reports `supabase`, `claude-agent-sdk`, and `stripe`.
 - [ ] Cloud Scheduler: `awa-cron` posts to `<api>/v1/internal/cron` every minute with `x-cron-secret`.
 - [ ] Netlify: the three `VITE_` variables set, custom domain on, the site rebuilt.
-- [ ] Stripe: webhook at `<api>/v1/stripe/webhook` with the six events, customer portal on.
+- [ ] Stripe: webhook at `<api>/v1/stripe/webhook` with the five events, customer portal on.
+- [ ] Real money, on Base Sepolia first: CDP keys and wallet secret in Secret Manager, `BASE_RPC_URL` set,
+      `<api>/v1/health` reports `custody: cdp`; a test deposit, a vault entry, and a withdrawal done on the testnet.
+- [ ] Mainnet: `AWA_CHAIN=base`, a mainnet RPC endpoint, `CDP_PAYMASTER_URL`, `AWA_USDC_VAULT`, and NOWPayments with
+      its IPN at `<api>/v1/crypto/webhook`; health reports `deposits: nowpayments`.

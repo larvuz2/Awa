@@ -16,14 +16,22 @@
  * and connectors confirm money; and `request_approval` can propose a change to the user's own
  * limits, which applies only when the user approves it.
  *
+ * Real money is USDC in the workspace's own account on Base, and it moves only through the venues
+ * the platform runs (`list_venues`). A strategy names its venue when it is registered or first
+ * proposed, checked against the catalog (it must exist, be live, and serve a category the policy
+ * allows); on a live treasury a strategy without one cannot be registered, and the risk engine
+ * blocks any move into one. No tool reaches deposits, withdrawals, or the wallet: those are the
+ * user's.
+ *
  * Each tool returns a {@link ToolResult}: `text` for the model, a one-line `summary` for the
  * conversation's tool row, and `data` for a runtime that reads ids back (the scripted one does).
  * @module
  */
 import { z } from 'zod';
 import { allocate } from '../allocator.ts';
+import { CATALOG, venueById } from '../catalog.ts';
 import { formatUsd } from '../treasury.ts';
-import type { LibraryItem, Strategy, WorkspaceSnapshot } from '../types.ts';
+import type { LibraryItem, Strategy, Venue, WorkspaceSnapshot } from '../types.ts';
 import { chartArt, reportArt, screenshotArt, type ScreenshotVariant } from './art.ts';
 import type { EngineTools, ToolDef, TurnContext } from './contract.ts';
 import { OPPORTUNITIES, matchScore, type Opportunity } from './opportunities.ts';
@@ -47,7 +55,7 @@ function defineTool<S extends z.ZodRawShape>(def: ToolDef<S>): ToolDef<S> {
 }
 
 function envOf(engine: EngineTools, userId: string, ctx: TurnContext): OpsEnv {
-  return { tools: engine, userId, id: (p) => ctx.id(p), now: () => ctx.now() };
+  return { tools: engine, userId, id: (p) => ctx.id(p), now: () => ctx.now(), venue: engine.venueAccess?.(userId) };
 }
 
 const usd = (c: number): string => formatUsd(c);
@@ -84,6 +92,27 @@ export function verifiedPnl(s: WorkspaceSnapshot): { incomeCents: number; lossCe
   return { incomeCents: income, lossCents: loss, computeCents: compute, netCents: income - loss - compute, settlements };
 }
 
+/**
+ * A venue the agent named, checked against the catalog and the user's policy.
+ *
+ * @returns The venue.
+ * @throws {EngineError} `invalid` for a venue the catalog does not list, one not live yet, or one
+ *   whose category the policy blocks.
+ */
+function usableVenue(s: WorkspaceSnapshot, id: string): Venue {
+  const v = venueById(id);
+  if (!v) throw new EngineError('invalid', `${id} is not a venue AWA runs; list_venues names them`);
+  if (v.status !== 'live') throw new EngineError('invalid', `${v.name} is not live yet`);
+  if (s.policy.blockedCategories.includes(String(v.category))) throw new EngineError('invalid', `${v.name} serves ${String(v.category)}, which the user's policy blocks`);
+  return v;
+}
+
+/** A strategy's venue in words, for a tool's text. */
+function venueNote(st: Pick<Strategy, 'venue'>): string {
+  if (!st.venue) return '';
+  return ` via ${venueById(st.venue)?.name ?? st.venue}`;
+}
+
 /** The edge of a strategy per cycle: `p·return − (1−p)·loss`. */
 export function edgeCents(s: Pick<Strategy, 'probabilityOfSuccess' | 'expectedReturnCents' | 'maxLossCents'>): number {
   return Math.round(s.probabilityOfSuccess * s.expectedReturnCents - (1 - s.probabilityOfSuccess) * s.maxLossCents);
@@ -102,7 +131,7 @@ const getTreasury = defineTool({
     const text = [
       `Mode: ${t.mode}. Total ${usd(t.totalCents)} (contributed ${usd(t.contributedCents)}).`,
       `Available ${usd(t.availableCents)}, deployed ${usd(t.deployedCents)}, protected ${usd(t.protectedCents)}.`,
-      `Realized PnL ${signed(t.netPnlCents)} all time, ${signed(t.todayPnlCents)} today; compute this month ${usd(t.computeSpentCents)}.`,
+      `Realized PnL ${signed(t.netPnlCents)} all time, ${signed(t.todayPnlCents)} today; compute this month ${usd(t.computeSpentCents)}.${t.feesPaidCents ? ` Plan fees paid from the balance: ${usd(t.feesPaidCents)} (not a trading result).` : ''}`,
       `Verified settlements: ${v.settlements} (income ${usd(v.incomeCents)}, losses and expenses ${usd(v.lossCents)}).`,
     ].join('\n');
     return { text, summary: `${usd(t.totalCents)} total · ${usd(t.deployedCents)} deployed · ${signed(t.netPnlCents)}`, data: { treasury: t, verified: v } };
@@ -122,7 +151,7 @@ const getPortfolio = defineTool({
     const list = input.status ? all.filter((s) => s.status === input.status) : all;
     const lines = list.map(
       (s) =>
-        `- ${s.name} [${s.id}] ${s.status}, ${String(s.category)}: allocated ${usd(s.allocatedCents)}, realized ${signed(netOf(s))} over ${s.trials ?? 0} settlements, edge ${signed(edgeCents(s))}/cycle (p ${pct(s.probabilityOfSuccess)})`,
+        `- ${s.name} [${s.id}] ${s.status}, ${String(s.category)}${venueNote(s)}: allocated ${usd(s.allocatedCents)}, realized ${signed(netOf(s))} over ${s.trials ?? 0} settlements, edge ${signed(edgeCents(s))}/cycle (p ${pct(s.probabilityOfSuccess)})`,
     );
     const active = list.filter((s) => s.status === 'active').length;
     return {
@@ -188,10 +217,37 @@ const queryMemory = defineTool({
   },
 });
 
+const listVenues = defineTool({
+  name: 'list_venues',
+  description:
+    "List the venues: the places the platform runs where capital can go (on-chain USDC savings, swaps into ETH or BTC), what each does, whether it is live, and whether the user's policy blocks it. Real money moves only through a live venue; on paper, a strategy that names one runs on the paper market's simulation of it.",
+  input: z.object({}),
+  readOnly: true,
+  describe: () => 'venues',
+  async run(engine, userId) {
+    const s = engine.snapshot(userId);
+    const blocked = new Set(s.policy.blockedCategories);
+    const venues = CATALOG.venues.map((v) => ({ ...v, blocked: blocked.has(String(v.category)), usable: v.status === 'live' && !blocked.has(String(v.category)) }));
+    const lines = venues.map(
+      (v) => `- ${v.name} [${v.id}], ${v.kind}, ${v.status === 'live' ? 'live' : 'coming soon'}${v.blocked ? ', blocked by the user’s policy' : ''}: ${v.description}`,
+    );
+    const head =
+      s.treasury.mode === 'live'
+        ? `The treasury is real money: ${CATALOG.settlement.asset} in this workspace's own account on ${CATALOG.settlement.chain}. It moves only through a live venue, and every move waits for the user unless YOLO mode is on.`
+        : `The treasury is paper. A strategy that names a venue runs on the paper market's simulation of it, so the same plan carries over when the user goes live.`;
+    const usable = venues.filter((v) => v.usable).length;
+    return {
+      text: `${head}\n${lines.join('\n')}\nDeposits and withdrawals are the user's own; no tool reaches them.`,
+      summary: `${usable} of ${venues.length} venues usable`,
+      data: { venues, mode: s.treasury.mode },
+    };
+  },
+});
+
 const discoverOpportunities = defineTool({
   name: 'discover_opportunities',
   description:
-    'Scan the paper opportunity board for candidates not already running or awaiting approval, optionally focused on a theme (for example "templates", "prediction markets", "freelance"). Each comes with its source, a suggested stake, the expected return and worst case per cycle, and a probability of success. Register one before evaluating it.',
+    'Scan the opportunity board for candidates not already running or awaiting approval, optionally focused on a theme (for example "savings", "ether", "templates"). Each comes with its source, a suggested stake, the expected return and worst case per cycle, a probability of success, and the venue it runs through where it has one. A live treasury sees only venue candidates. Register one (with its venue) before evaluating it.',
   input: z.object({
     focus: z.string().max(120).optional().describe('A theme or category to prefer'),
     count: z.number().int().min(1).max(6).optional().describe('How many candidates, default 3'),
@@ -204,8 +260,14 @@ const discoverOpportunities = defineTool({
       s.strategies.filter((x) => x.status === 'active' || x.status === 'awaiting_approval' || x.status === 'paused').map((x) => x.name.toLowerCase()),
     );
     const blocked = new Set(s.policy.blockedCategories);
+    const live = s.treasury.mode === 'live';
     const rng = createRng(hashSeed(`${ctx.now().toISOString()}:${input.focus ?? ''}`));
-    const pool = OPPORTUNITIES.filter((o) => !taken.has(o.name.toLowerCase()) && !blocked.has(String(o.category)));
+    const venueOk = (o: Opportunity): boolean => {
+      if (!o.venue) return !live;
+      const v = venueById(o.venue);
+      return v !== undefined && v.status === 'live' && !blocked.has(String(v.category));
+    };
+    const pool = OPPORTUNITIES.filter((o) => !taken.has(o.name.toLowerCase()) && !blocked.has(String(o.category)) && venueOk(o));
     const ranked = rng
       .sample(pool, pool.length)
       .map((o) => ({ o, score: input.focus ? matchScore(o, input.focus) : 0 }))
@@ -214,11 +276,15 @@ const discoverOpportunities = defineTool({
       .slice(0, input.count ?? 3);
     const lines = ranked.map(
       (o) =>
-        `- ${o.name} (${String(o.category)}) from ${o.source}: stake ${usd(o.stakeCents)}, return ${usd(o.expectedReturnCents)} / worst case ${usd(o.maxLossCents)} per cycle, p ${pct(o.probabilityOfSuccess)}. ${o.hypothesis}`,
+        `- ${o.name} (${String(o.category)}${o.venue ? `, venue ${o.venue}` : ''}) from ${o.source}: stake ${usd(o.stakeCents)}, return ${usd(o.expectedReturnCents)} / worst case ${usd(o.maxLossCents)} per cycle, p ${pct(o.probabilityOfSuccess)}. ${o.hypothesis}`,
     );
     const data: { candidates: Opportunity[] } = { candidates: ranked };
     return {
-      text: lines.length ? `Paper board candidates:\n${lines.join('\n')}` : 'The board has nothing new that your policy allows.',
+      text: lines.length
+        ? `${live ? 'Candidates that run through a live venue' : 'Paper board candidates'}:\n${lines.join('\n')}`
+        : live
+          ? 'No venue strategy is free that the policy allows.'
+          : 'The board has nothing new that your policy allows.',
       summary: `${ranked.length} candidate${ranked.length === 1 ? '' : 's'}`,
       data,
     };
@@ -227,9 +293,11 @@ const discoverOpportunities = defineTool({
 
 const registerOpportunity = defineTool({
   name: 'register_opportunity',
-  description: 'Record an opportunity as a strategy in research. Returns the existing strategy when one of the same name is live. Figures are per cycle, in integer cents.',
+  description:
+    'Record an opportunity as a strategy in research. Returns the existing strategy when one of the same name is live. Figures are per cycle, in integer cents. `venue` names where its capital goes (see list_venues), and sets its category to the venue’s; a live treasury requires one.',
   input: z.object({
     name: z.string().min(3).max(80),
+    venue: z.string().min(1).max(40).optional().describe('A live venue id from list_venues, for example usdc-yield'),
     category: z.string().min(2).max(40).describe('markets, prediction, digital_products, services, yield, commerce, software, research, or a new one'),
     hypothesis: z.string().min(5).max(400),
     expectedReturnCents: z.number().int().min(0).max(10_000_000),
@@ -240,9 +308,19 @@ const registerOpportunity = defineTool({
   describe: (i) => i.name,
   async run(engine, userId, input, ctx) {
     const env = envOf(engine, userId, ctx);
-    const { strategy, created } = registerStrategy(env, { ...input, status: 'researching' });
+    const s = engine.snapshot(userId);
+    const venue = input.venue ? usableVenue(s, input.venue) : undefined;
+    if (!venue && s.treasury.mode === 'live') {
+      throw new EngineError('invalid', 'The treasury is real money, which moves only through a venue: name one from list_venues');
+    }
+    const found = registerStrategy(env, { ...input, category: venue ? venue.category : input.category, venue: venue?.id, status: 'researching' });
+    const { created } = found;
+    let strategy = found.strategy;
+    if (!created && venue && !strategy.venue && strategy.allocatedCents === 0 && strategy.status !== 'active') {
+      strategy = putStrategy(env, { ...strategy, venue: venue.id, category: venue.category });
+    }
     return {
-      text: `${created ? 'Registered' : 'Already tracking'} ${strategy.name} [${strategy.id}], status ${strategy.status}.`,
+      text: `${created ? 'Registered' : 'Already tracking'} ${strategy.name} [${strategy.id}]${venueNote(strategy)}, status ${strategy.status}.`,
       summary: created ? `registered ${strategy.id}` : `already tracked (${strategy.status})`,
       data: { strategy, created },
     };
@@ -285,9 +363,10 @@ const evaluateOpportunity = defineTool({
 const proposeAllocation = defineTool({
   name: 'propose_allocation',
   description:
-    'Propose moving capital into a strategy. The risk engine checks it deterministically: a failed check blocks it, a move above the auto-approve limit waits for the user, and the rest execute at once. Amounts are integer cents.',
+    'Propose moving capital into a strategy. The risk engine checks it deterministically: a failed check blocks it, a move above the auto-approve limit (or any real money) waits for the user, and the rest execute. On a live treasury it executes through the strategy’s venue: the decision is `executing` until the chain confirms the fill, and only the fill is written to the money log. Amounts are integer cents.',
   input: z.object({
     strategyId: z.string().min(1),
+    venue: z.string().min(1).max(40).optional().describe('The venue, for a strategy that has none yet'),
     amountCents: z.number().int().min(1).max(100_000_000),
     rationale: z.string().min(5).max(600),
     title: z.string().min(3).max(120).optional(),
@@ -299,7 +378,15 @@ const proposeAllocation = defineTool({
   describe: (i) => `${usd(i.amountCents)} → ${i.strategyId}`,
   async run(engine, userId, input, ctx) {
     const env = envOf(engine, userId, ctx);
-    const st = strategyById(env, input.strategyId);
+    let st = strategyById(env, input.strategyId);
+    if (input.venue) {
+      const venue = usableVenue(engine.snapshot(userId), input.venue);
+      if (st.venue && st.venue !== venue.id) throw new EngineError('invalid', `${st.name} runs${venueNote(st)}; a strategy has one venue`);
+      if (!st.venue) {
+        if (st.allocatedCents > 0) throw new EngineError('invalid', `${st.name} already holds capital; register a new strategy for ${venue.name}`);
+        st = putStrategy(env, { ...st, venue: venue.id, category: venue.category });
+      }
+    }
     const d = proposeDecision(env, {
       kind: 'allocate',
       title: input.title ?? `Allocate ${usd(input.amountCents)} to ${st.name}`,
@@ -312,14 +399,23 @@ const proposeAllocation = defineTool({
       messageId: ctx.messageId,
     });
     const failed = d.checks.filter((c) => !c.passed);
+    const live = engine.snapshot(userId).treasury.mode === 'live';
     const text =
       d.status === 'executed'
         ? `Executed: ${usd(input.amountCents)} allocated to ${st.name}. Decision ${d.id}.`
-        : d.status === 'awaiting_approval'
-          ? `Waiting for the user's approval (above the auto-approve limit). Decision ${d.id}.`
-          : `Blocked by the risk engine: ${failed.map((c) => `${c.name} (${c.detail})`).join('; ')}. Decision ${d.id}.`;
+        : d.status === 'executing'
+          ? `Sent to${venueNote(st)}: ${usd(input.amountCents)} is held for it until the chain confirms the fill; the money log records what actually filled. Decision ${d.id}.`
+          : d.status === 'awaiting_approval'
+            ? `Waiting for the user's approval (${live ? 'real money always waits for the user' : 'above the auto-approve limit'}). Decision ${d.id}.`
+            : `Blocked by the risk engine: ${failed.map((c) => `${c.name} (${c.detail})`).join('; ')}. Decision ${d.id}.`;
     const summary =
-      d.status === 'executed' ? 'approved and executed' : d.status === 'awaiting_approval' ? 'awaiting your approval' : `blocked: ${failed.map((c) => c.name).join(', ')}`;
+      d.status === 'executed'
+        ? 'approved and executed'
+        : d.status === 'executing'
+          ? 'executing on-chain'
+          : d.status === 'awaiting_approval'
+            ? 'awaiting your approval'
+            : `blocked: ${failed.map((c) => c.name).join(', ')}`;
     return { text, summary, data: { decision: d } };
   },
 });
@@ -376,7 +472,7 @@ const requestApproval = defineTool({
 const recordOutcome = defineTool({
   name: 'record_outcome',
   description:
-    'Note a result the agent observed but no connector has confirmed (a sale it saw, a payout it expects). It is kept in the library as an unverified claim and never changes the treasury: only the paper market and connectors write verified money.',
+    'Note a result the agent observed but no connector has confirmed (a sale it saw, a payout it expects). It is kept in the library as an unverified claim and never changes the treasury: only the paper market, the venues’ confirmed fills, and connectors write verified money.',
   input: z.object({
     note: z.string().min(3).max(400),
     amountCents: z.number().int().min(-100_000_000).max(100_000_000).describe('Signed: positive for income the agent believes happened'),
@@ -538,6 +634,7 @@ export const TOOLS: ToolDef[] = [
   getTreasury,
   getPortfolio,
   getPolicy,
+  listVenues,
   queryMemory,
   discoverOpportunities,
   registerOpportunity,

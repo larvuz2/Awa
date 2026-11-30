@@ -7,7 +7,8 @@
 /**
  * The questions people ask before they start, answered plainly and without promises of returns.
  * Each answer is a native `details` disclosure, so it opens with a keyboard and a screen reader
- * with no script. The cost answer is written from the catalog, so it cannot drift from the prices.
+ * with no script. The cost and funding answers are written from the catalog, so they cannot drift
+ * from the prices, the coins, or the smallest deposit.
  * @module
  */
 import { CATALOG } from '@awa/core';
@@ -25,10 +26,24 @@ const PAID = CATALOG.plans
 
 const FREE = CATALOG.plans.find((p) => p.priceMonthlyCents === 0);
 
+/** The coins the catalog takes, named: "USD Coin (USDC), Ether (ETH), …, and Solana (SOL)". */
+const COINS = (() => {
+  const names = CATALOG.depositAssets.map((a) => `${a.name} (${a.id})`);
+  return names.length > 1 ? `${names.slice(0, -1).join(', ')}, and ${names[names.length - 1]}` : names.join('');
+})();
+
 const QUESTIONS: { q: string; a: ReactNode }[] = [
   {
     q: 'Is my money safe?',
-    a: `You start with ${PAPER_CAPITAL} of simulated money, so nothing real is at risk until you choose. With real money, the AI can only propose: fixed rules check every move, your protected reserve is never spent, losses are capped per day, and real money waits for your approval. No investment is risk-free, though — you can lose money, which is why the limits are yours to set.`,
+    a: `You start with ${PAPER_CAPITAL} of simulated money, so nothing real is at risk until you choose. With real money, the AI can only propose: fixed rules check every move, your protected reserve is never spent, losses are capped per day, and real money waits for your approval. No investment is risk-free, though — you can lose money, and crypto prices can move fast, which is why the limits are yours to set.`,
+  },
+  {
+    q: 'Where is my money?',
+    a: 'In your agent’s own account on Base, a public blockchain, held as digital dollars (USDC, worth $1 each). It is never pooled with anyone else’s: the app shows its address, and you can look up its balance and every transaction on a block explorer yourself. Your agent moves it only into the venues you allow, within your limits.',
+  },
+  {
+    q: 'What can I fund it with?',
+    a: `${COINS}. USDC and Ether can be sent straight to your agent’s address on Base; the others are paid through a payment page and converted to USDC as they arrive, so your agent always holds digital dollars. The smallest deposit is ${proseUsd(CATALOG.settlement.minimumDepositCents)}. There is no bank to link and no card to enter.`,
   },
   {
     q: 'Do I need any experience?',
@@ -36,7 +51,7 @@ const QUESTIONS: { q: string; a: ReactNode }[] = [
   },
   {
     q: 'What does it actually do?',
-    a: 'It looks for ways to make money that fit your rules — selling digital products, taking on paid tasks, simple investing, and more — then does the work: research, building, listing, and execution. Every step shows up in your chat, your money log, and your vault.',
+    a: 'It researches, decides, and acts within your rules: it keeps cash in digital-dollar savings that earn interest, and buys and sells Ether and Bitcoin when it sees an edge, with prediction markets coming. Every step shows up in your chat, your money log, and your vault, with the transaction behind it.',
   },
   {
     q: 'How much can I earn?',
@@ -44,15 +59,15 @@ const QUESTIONS: { q: string; a: ReactNode }[] = [
   },
   {
     q: 'Can I withdraw my money?',
-    a: 'Yes. Real money in your treasury can be withdrawn to your bank whenever you ask. Paper money is simulated, so it can’t be withdrawn.',
+    a: 'Yes, any time. Your agent sends it as USDC on Base to the address you choose, such as your own wallet or an exchange account that supports Base, usually within a minute. Money a strategy is using is released to cash first. Paper money is simulated, so it can’t be withdrawn.',
   },
   {
     q: 'What does it cost?',
-    a: `${FREE ? `${FREE.name} is free, with ${PAPER_CAPITAL} of paper money. ` : ''}${PAID}. Paid plans include agent compute each month. There is no fee on losses, and you can cancel anytime.`,
+    a: `${FREE ? `${FREE.name} is free, with ${PAPER_CAPITAL} of paper money. ` : ''}${PAID}. Paid plans are paid from your agent’s own balance and include agent compute each month. There is no fee on losses, and you can cancel anytime.`,
   },
   {
     q: 'Is it legal where I live?',
-    a: 'It depends on where you live and what your agent does, and following your local rules is your responsibility. Your agent works only through the services you connect, under their terms, and you can block any category you don’t want it to touch. Prediction markets, for example, are used only where they are legal.',
+    a: 'It depends on where you live. Crypto, and what your agent may do with it, is regulated differently from country to country, and following your local rules is your responsibility. Your agent works only through the venues AWA runs, and you can turn off any of them. Prediction markets, for example, are used only where they are legal.',
   },
   {
     q: 'Who built it? Is it open source?',

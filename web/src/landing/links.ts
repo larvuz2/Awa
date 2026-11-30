@@ -40,7 +40,7 @@ export function planUrl(id: PlanId): string {
 export const SECTIONS = [
   { id: 'earnings', label: 'Earnings' },
   { id: 'how-it-works', label: 'How it works' },
+  { id: 'funding', label: 'Funding' },
   { id: 'safety', label: 'Safety' },
   { id: 'pricing', label: 'Pricing' },
-  { id: 'open-source', label: 'Open source' },
 ] as const;

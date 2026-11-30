@@ -25,6 +25,11 @@
  * - `POST /v1/internal/cron` with the `AWA_CRON_SECRET`, which Google Cloud Scheduler can call
  *   every minute so the service can also scale to zero (`AWA_SCHEDULER=false` turns the timer off).
  *
+ * With real money on, each pass also runs the chain watcher once (direct deposits to every
+ * wallet) and reconciles each user's open money movements: deposit invoices are polled, so a
+ * provider notification that never arrived still settles, and a withdrawal left sending is
+ * finished from its journaled operation. A tick of a live treasury reads its venues' marks from the chain.
+ *
  * A wake does not wait for its turn: turns run for minutes, and one user's must not hold up the
  * next user's minute.
  * @module
@@ -56,6 +61,8 @@ export interface PassResult {
   ticked: number;
   woke: number;
   skipped: number;
+  /** Direct deposits and ETH conversions the chain watcher credited. */
+  deposits: number;
 }
 
 /** How a {@link Scheduler} is built. */
@@ -64,6 +71,13 @@ export interface SchedulerOptions {
   store: ControlStore;
   tickMinutes: number;
   log: { info(msg: string): void; warn(msg: string): void; error(msg: string): void };
+  /** The chain watcher, run once a pass; absent without custody. */
+  watcher?: { pass(): Promise<{ credited: number; converted: number } | null> };
+  /**
+   * Each user's open money movements, brought up to date per user: invoices polled so a missed
+   * notification still settles, and withdrawals a timeout left sending finished from the chain.
+   */
+  reconcile?: { reconcile(userId: string): Promise<number> };
 }
 
 /** Ticks and wakes every user's agent. */
@@ -103,7 +117,15 @@ export class Scheduler {
 
   private async pass(now: Date): Promise<PassResult> {
     const users = await this.opts.store.listUsers();
-    const result: PassResult = { users: users.length, ticked: 0, woke: 0, skipped: 0 };
+    const result: PassResult = { users: users.length, ticked: 0, woke: 0, skipped: 0, deposits: 0 };
+    if (this.opts.watcher) {
+      try {
+        const watched = await this.opts.watcher.pass();
+        result.deposits = watched ? watched.credited + watched.converted : 0;
+      } catch (error) {
+        this.opts.log.warn(`scheduler: the deposit watcher could not read the chain this pass: ${messageOf(error)}`);
+      }
+    }
     let next = 0;
     const worker = async (): Promise<void> => {
       while (next < users.length) {
@@ -126,6 +148,8 @@ export class Scheduler {
       await engine.tick(userId);
       result.ticked += 1;
     }
+
+    if (this.opts.reconcile) await this.opts.reconcile.reconcile(userId);
 
     const snapshot = await engine.workspace(userId);
     if (snapshot.paused || engine.busy(userId) || computeLeftCents(snapshot) <= 0) {

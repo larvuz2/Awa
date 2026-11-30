@@ -15,9 +15,9 @@ import { AppMock } from '../components/AppMock.tsx';
 import { SectionHeader } from '../components/SectionHeader.tsx';
 
 const SHOWS = [
-  { icon: ScrollText, title: 'Every dollar, in and out', body: 'The money log records wins and losses alike. Only amounts a connector confirmed count toward your net worth.' },
+  { icon: ScrollText, title: 'Every dollar, in and out', body: 'The money log records wins and losses alike. Only amounts confirmed on-chain count toward your net worth.' },
   { icon: ListChecks, title: 'Every decision, with its why', body: 'Each move comes with the agent’s reasoning, the risk checks it passed, and who approved it.' },
-  { icon: Camera, title: 'Evidence for every result', body: 'Receipts, confirmations, and screenshots land in your vault, so you can check the work yourself.' },
+  { icon: Camera, title: 'Proof for every result', body: 'Transactions, confirmations, and reports land in your vault, each linked to the block explorer, so you can check the work yourself.' },
 ];
 
 /**

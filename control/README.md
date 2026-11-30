@@ -18,7 +18,8 @@ holds keys to money: it calls AWA's tools, and a tool that would move capital be
 | Records | `src/stores/` | memory (or a JSON file with `AWA_DATA_DIR`) | Supabase Postgres (`supabase/migrations/`) |
 | The agent | `src/runtime/` | core's scripted runtime | the Claude Agent SDK (`ANTHROPIC_API_KEY`) |
 | Clock | `src/scheduler.ts` | in-process minute timer | plus `POST /v1/internal/cron` (`AWA_CRON_SECRET`) |
-| Billing | `src/billing.ts` | plans listed, checkout answers 501 | Stripe (`STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`) |
+| Real money | `src/crypto/` | off: paper only, wallet routes answer 501 | CDP custody (`CDP_API_KEY_ID`, `CDP_API_KEY_SECRET`, `CDP_WALLET_SECRET`) on `AWA_CHAIN`, read through `BASE_RPC_URL`; NOWPayments invoices (`NOWPAYMENTS_API_KEY`, `NOWPAYMENTS_IPN_SECRET`) |
+| Billing | `src/billing.ts` | plans listed, checkout answers 501 | Stripe subscriptions (`STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`) |
 
 Every variable is documented in [`.env.example`](.env.example).
 
@@ -34,11 +35,11 @@ curl localhost:8787/v1/health
 ```
 
 With no keys this is a complete, offline AWA: one local user on $1,000 of paper capital, the
-scripted agent (real tools, real risk engine, no model), and checkout off. The startup line says
-what came up:
+scripted agent (real tools, real risk engine, no model), checkout off, and real money off. The
+startup line says what came up:
 
 ```
-awa control plane: runtime scripted, store file, auth local, billing disabled, scheduler in-process
+awa control plane: runtime scripted, store file, auth local, billing disabled, custody disabled on base-sepolia, deposits disabled, scheduler in-process
 ```
 
 Add `ANTHROPIC_API_KEY` to think with Claude (`AWA_MODEL`, default `claude-opus-5-5`; specialists
@@ -57,7 +58,7 @@ route take `Authorization: Bearer <Supabase access token>`; errors are `{ "error
 
 | Method | Path | Does |
 | --- | --- | --- |
-| GET | `/v1/health` | `{ ok, mode: { runtime, store, billing } }` |
+| GET | `/v1/health` | `{ ok, mode: { runtime, store, billing, custody, deposits, chain } }` |
 | GET | `/v1/workspace` | the user's `WorkspaceSnapshot` (created on first sight) |
 | GET | `/v1/events?token=…&since=…` | server-sent events; resumes from `Last-Event-ID` (or `since`), keep-alive every 15 s |
 | POST | `/v1/messages` | `{ text }` → `{ messageId }`; the agent's turn streams on `/v1/events` |
@@ -67,9 +68,13 @@ route take `Authorization: Bearer <Supabase access token>`; errors are `{ "error
 | PUT | `/v1/policy` | a partial `RiskPolicy` → the policy |
 | GET | `/v1/billing` | plans, subscription, invoices, `checkoutEnabled` |
 | POST | `/v1/billing/checkout` | `{ planId }` → `{ url }` (Stripe Checkout, or the portal for a subscriber) |
-| POST | `/v1/billing/deposit` | `{ amountCents }` (≥ $10, live plans) → `{ url }` |
 | POST | `/v1/billing/portal` | `{ url }` of Stripe's customer portal |
+| POST | `/v1/billing/pay-from-balance` | `{ planId }` → the subscription, the month paid from the live balance |
 | POST | `/v1/stripe/webhook` | Stripe's signed events |
+| GET | `/v1/wallet` | `{ wallet, assets, depositsEnabled }`; opens the agent's on-chain account on first call |
+| POST | `/v1/deposits` | `{ asset, method: 'direct' \| 'invoice', amountCents? }` → the `Deposit` (the wallet's address, or the provider's payment) |
+| POST | `/v1/withdrawals` | `{ amountCents, address, chain }` → the `Withdrawal`, `sent`, `failed`, or `sending` |
+| POST | `/v1/crypto/webhook` | NOWPayments' signed notifications (`x-nowpayments-sig`); 401 on a bad signature |
 | POST | `/v1/internal/cron` | one scheduler pass; `Authorization: Bearer $AWA_CRON_SECRET` |
 
 ## The agent
@@ -164,22 +169,41 @@ uses, and a private `library` storage bucket (`library/<user id>/…`, readable 
 Point the site at the same project's URL and publishable key, and the control plane at its URL and
 secret (service-role) key.
 
+## Real money: USDC on Base
+
+`src/crypto/` holds the rails, one interface per axis with the provider behind it:
+
+| Seam | Interface | Provider | Fake for tests |
+| --- | --- | --- | --- |
+| Keys and transactions | `Custody` (`custody.ts`) | `CdpCustody` (`cdp.ts`): a CDP smart account per user, gas paid by a paymaster | `FakeCustody` (`testkit.ts`) |
+| Reading the chain | `ChainReader` (`custody.ts`) | `RpcChainReader` (`reader.ts`): viem over `BASE_RPC_URL` | `FakeChain` |
+| Deposits in other coins | `DepositProvider` (`provider.ts`) | `NowPaymentsProvider` (`nowpayments.ts`) | `fakeNowPayments` |
+| Where live capital goes | core's `VenueGateway` | `OnchainGateway` (`gateway.ts`): an ERC-4626 USDC vault, swaps into WETH and cbBTC | |
+
+`rails.ts` is the money path the routes call (the wallet, deposits, withdrawals, plan payments);
+`watcher.ts` credits money sent straight to a wallet, from the chain's transfer logs, once a
+minute; `recovery.ts` settles venue calls a restart cut off, at startup, from the operations
+journaled when custody accepted them. Every move of one user's account runs through one queue
+(`locks.ts`). The agent's process gets none of these keys, and no tool reaches a deposit or a
+withdrawal. Start on `base-sepolia` (the default) and set `AWA_CHAIN=base` only for real money;
+[`docs/deploy.md`](../docs/deploy.md) has the setup.
+
 ## Stripe
 
+Stripe bills plan subscriptions by card, and nothing else: money for the agent comes in as USDC
+(above), and a plan can be paid from that balance too.
+
 Nothing to set up in the dashboard: the first checkout of a plan creates its product and price
-with the lookup key `awa_<plan>_monthly` (`catalog.json` holds the prices). Deposits are one-time
-Checkout Sessions that offer whatever payment methods are turned on in the dashboard's payment
-method settings; nothing in the code names them.
+with the lookup key `awa_<plan>_monthly` (`catalog.json` holds the prices).
 
 Webhooks: point an endpoint at `https://<service>/v1/stripe/webhook` with the events
-`checkout.session.completed`, `checkout.session.async_payment_succeeded`,
-`customer.subscription.created`, `customer.subscription.updated`, `customer.subscription.deleted`,
-and `invoice.paid`, and set its signing secret as `STRIPE_WEBHOOK_SECRET`. Locally:
+`checkout.session.completed`, `customer.subscription.created`, `customer.subscription.updated`,
+`customer.subscription.deleted`, and `invoice.paid`, and set its signing secret as
+`STRIPE_WEBHOOK_SECRET`. Locally:
 
 ```bash
 stripe listen --forward-to localhost:8787/v1/stripe/webhook   # prints the whsec_… to use
-stripe trigger checkout.session.completed
+stripe trigger customer.subscription.updated
 ```
 
-A deposit is credited from the amount Stripe collected, once (the Checkout Session's id is the
-ledger entry's id), so a redelivered webhook is harmless.
+Every handler is idempotent, so a redelivered webhook is harmless.

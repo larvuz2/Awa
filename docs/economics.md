@@ -27,13 +27,18 @@ correction is a new entry. Each has a kind:
 | `loss` | Realized loss of a strategy | − |
 | `expense` | A cost of running a strategy (fees, tools) | − |
 | `compute` | What the agent's own inference cost | − |
-| `allocation` | Cash committed to a strategy | moves available to deployed |
+| `fee` | A plan paid to AWA from the balance; lowers the total, never the result | − |
+| `allocation` | Cash committed to a strategy (or, signed, a live position revalued) | moves available to deployed |
 | `release` | Cash returned from a strategy | moves deployed to available |
 
 `allocation` and `release` move cash inside the treasury and leave its total alone; every other kind changes the total.
 
-An entry is `verified` once a connector or the paper engine confirmed its amount. What the agent says it earned is a
-claim and stays unverified until a source of record confirms it; the interface shows the difference.
+An entry is `verified` once a connector, a venue's on-chain fill, or the paper engine confirmed its amount. What the
+agent says it earned is a claim and stays unverified until a source of record confirms it; the interface shows the
+difference. An entry a transaction confirmed carries it (`tx`: the chain, the hash, and an explorer page).
+
+An entry written while the treasury is live is tagged `mode: 'live'`, and a live treasury folds only those: the paper
+history stays in the ledger but never counts as real money.
 
 ## The treasury is a fold over the ledger
 
@@ -43,16 +48,35 @@ so a balance and the money log cannot disagree:
 ```
 contributed = Σ deposit + Σ withdrawal
 pnl         = Σ income + Σ loss + Σ expense + Σ compute
-total       = contributed + pnl
+feesPaid    = −Σ fee
+total       = contributed + pnl − feesPaid
 deployed    = Σ allocation − Σ release
-protected   = max(0, min(total − deployed, round(total × protectedFraction)))
-available   = total − deployed − protected
+outgoing    = Σ withdrawals pending or sending          (held: about to leave)
+entering    = Σ allocations executing at a venue        (held: about to be deployed)
+protected   = max(0, min(total − outgoing − deployed − entering, round((total − outgoing) × protectedFraction)))
+available   = total − outgoing − deployed − entering − protected
+held        = outgoing + entering
 today       = pnl of entries since midnight UTC
 compute     = −(Σ compute since the first of the month, UTC)
 ```
 
 The protected reserve is not an account: it is the share of the total the user's policy keeps out of reach of every
 strategy, taken from cash that is not deployed. The fold is order-independent, so entries may arrive in any order.
+
+### Held cash
+
+Real money has movements in flight that the ledger cannot record yet, because the chain has not confirmed them: a
+withdrawal custody has not sent, and an allocation a venue has not filled. Their amounts are held (`holdsOf`, passed
+to `deriveTreasury`, reported as `Treasury.heldCents`): derived from the records like everything else (the
+`withdrawals` and the `executing` decisions), never stored. Held cash comes out of `available`, never out of `total`,
+since the money is still in the account. A withdrawal counts as if it had already left, so the protected reserve is a
+share of what stays; an entry counts as if it were already deployed, so it leaves the reserve alone. While anything is
+held, `available + deployed + protected + held = total`.
+
+This is what keeps two moves from spending the same dollar: every check reads `available` as derived now, so a second
+allocation proposed while the first is still filling sees the first one's amount as gone, and the concentration check
+counts a strategy's entries in flight as part of what it holds. A withdrawal cannot take cash an entry is about to use,
+and an allocation cannot use cash a withdrawal is about to send.
 
 The net-worth curve (`EquityPoint`) is a sample of `total` over time, appended with each `treasury.updated` event.
 
@@ -69,14 +93,18 @@ For a proposal that moves capital (`allocate`, `execute`, `rebalance`):
 | --- | --- |
 | Available capital | `amount ≤ available` |
 | Concentration | `strategy's allocation + amount ≤ round(total × maxStrategyFraction)` |
-| Protected reserve | `total − deployed − amount ≥ protected` |
+| Protected reserve | `total − held − deployed − amount ≥ protected` |
 | Daily loss limit | `today's loss so far + maxLoss ≤ dailyLossLimit` (`maxLoss` defaults to `amount`) |
+| Venue | applies in live mode, and on paper when the strategy names a venue: the strategy names a venue the catalog lists as `live` |
+| Plan | applies in live mode: the user's plan is one whose `live` is true (a lapsed subscription counts as the free plan). Otherwise: "Starter runs paper money only; choose Pro or Max to let your agent work with real money" |
+
+The strategy's allocation in the concentration check includes its entries still `executing` at a venue.
 
 For any proposal:
 
 | Check | Applies when | Passes when |
 | --- | --- | --- |
-| Allowed category | the strategy's category is in `blockedCategories` | never |
+| Allowed category | the strategy's category, or its venue's, is in `blockedCategories` | never |
 | Compute budget | the proposal names a compute cost | `cost ≤ monthlyComputeBudget − compute spent this month` |
 | Return on intelligence | it names a compute cost and an expected return | `expected return ≥ compute cost` |
 | Confidence | always | `0 ≤ confidence ≤ 1` |
@@ -88,8 +116,8 @@ The verdict:
   `awaiting_approval`, and nothing happens until the user approves;
 - otherwise → `approved`.
 
-So in live mode every move of money waits for the user. In paper mode, moves up to the auto-approve limit run on their
-own. The engine also puts a decision to the user when the agent asks for that, and always when the decision would
+So in live mode every move of money waits for the user, and a move into a strategy without a live venue never gets that
+far: the `Venue` check blocks it, YOLO mode or not, and so does the `Plan` check on a plan that runs paper money only. In paper mode, moves up to the auto-approve limit run on their own. The engine also puts a decision to the user when the agent asks for that, and always when the decision would
 change the policy.
 
 ### YOLO mode and its stop loss
@@ -108,10 +136,11 @@ withdrawal never reads as a gain or a loss. The stop is
 stopLossCents = round((contributedCents + peakPnlCents) × stopLossFraction)
 ```
 
-While `drawdownCents ≥ stopLossCents`, every move is blocked. After each settlement of the paper market (and after a
-policy change), `enforceStopLoss` ([`engine/ops.ts`](../core/src/engine/ops.ts)) checks the same condition; when it
-holds, every strategy holding capital is released and paused, YOLO mode turns off, and one executed decision and one
-agent message report it. From then on, moves wait for the user again.
+While `drawdownCents ≥ stopLossCents`, every move is blocked. After each settlement of the paper market or each mark
+of a live position (and after a policy change), `enforceStopLoss` ([`engine/ops.ts`](../core/src/engine/ops.ts))
+checks the same condition; when it holds, every strategy holding capital is released and paused (a live position is
+sold through its venue, and one still being entered is sold as soon as its entry fills), YOLO mode turns off, and one
+executed decision and one agent message report it. From then on, moves wait for the user again.
 
 Only the user turns YOLO mode on or changes its stop loss, through `PUT /v1/policy` (`userPolicyPatchSchema`). The
 agent's `request_approval` validates its `policyPatch` against `policyPatchSchema`, which has neither field, so an
@@ -139,6 +168,92 @@ A new account's policy (`DEFAULT_POLICY`) is conservative:
 
 The user changes these in the app (`PUT /v1/policy`). The agent can only propose a change, as a decision that always
 waits for the user's approval.
+
+## Real money: USDC on Base, through venues
+
+Real money is digital dollars: USDC on Base, one USDC to the dollar, so every amount stays integer cents. Each user's
+agent has an on-chain account of its own (`Wallet`, recorded with `setWallet`), and the money never leaves the user's
+account except into a venue position held in it or out to the user.
+
+### Deposits
+
+The user funds the agent with any coin the deposit provider accepts (USDC, ETH, BTC, USDT, SOL, as `catalog.json`'s
+`depositAssets` lists), sent straight to the wallet or through a hosted invoice, and it settles to the wallet as USDC.
+The control plane reports each step with `trackDeposit` (`awaiting_payment`, `confirming`, `converting`, then
+`credited`, or `expired` or `failed`). A report is matched to the deposit already recorded by the provider's
+reference, a stale report never moves a deposit back, and a `credited` one writes a verified `deposit` entry of what
+actually settled (`creditedCents`, with its transaction) under the id `dep_<ref>`, once however often it is reported.
+The first credited deposit takes a paper workspace live (`goLive`): the paper strategies are released and retired, the
+paper balance is retired with a `withdrawal` entry, YOLO mode turns off, and the live treasury starts at the deposit.
+
+### Withdrawals
+
+A withdrawal is the user's request (`requestWithdrawal`), never the agent's: no tool reaches it. It is refused unless
+the workspace is live, the amount is a positive number of cents no larger than the cash outside strategies
+(`total − deployed − held`, which includes the protected reserve), the address is an address on the wallet's chain,
+and no other withdrawal is pending. It is recorded `pending`, which holds its amount at once; custody then reports it
+(`settleWithdrawal`): `sending` keeps the hold, `sent` writes one verified `withdrawal` entry of the negative amount
+with its transaction (id `wd_<id>`) and releases the hold, and `failed` releases the hold and records why, writing
+nothing. Reporting the same outcome twice changes nothing.
+
+### Paying a plan from the balance
+
+Deposits are taken on any plan, but real money moves only on a plan that allows it (the `Plan` check): a user on the
+free plan can fund the agent and then pay for a live plan from the balance, and until then the money waits in cash.
+
+`payPlanFromBalance` pays a plan's month from a live treasury: one verified `fee` entry of the plan's price
+(id `plan_<plan>_<renewsAt>`, so the same month is never charged twice) and the plan active until `renewsAt`. It is
+refused for the free plan, on paper, and when the cash outside strategies does not cover the price. A fee lowers the
+total and nothing else (`Treasury.feesPaidCents` reports it): it is a cost of the service, not a trading result, so it
+never moves the result, today's result, the high-water mark, or the drawdown, and cannot trip the daily loss limit or
+the stop loss.
+
+Nothing renews on its own. When a tick finds that a month paid from the balance has run out (`renewsAt` passed, and no
+newer month paid), the subscription goes back to the free plan, `canceled`, and the agent says so; the user stops
+paying by not paying again. Positions already in venues stay put, and the `Plan` check stops new moves until a live
+plan is paid. A month paid any other way (a card through Stripe) is ended by the billing provider, not here.
+
+### Venues
+
+A live strategy moves capital only through a venue the platform runs for every user (`catalog.json`'s `venues`): today
+digital-dollar savings (`usdc-yield`, USDC lent in on-chain vaults), Ether (`swap-eth`), and Bitcoin (`swap-btc`), with
+prediction markets listed as coming. A strategy names its venue (`Strategy.venue`), a venue serves a category, and the
+policy's blocked categories block it. The engine reaches the venues through a `VenueGateway`
+([`engine/contract.ts`](../core/src/engine/contract.ts)), which the control plane implements against the chain:
+
+1. **Entering.** Once a live allocation passes the risk engine and, unless YOLO mode is on, the user,
+   `executeDecision` marks the decision `executing` (its amount is held from then on) and calls `gateway.enter`.
+   The fill writes the `allocation` entry for the amount the chain actually moved, with its transaction, makes the
+   strategy active with that capital, and marks the decision `executed` with a `Fill` check. A refusal marks it
+   `blocked` with a failed `Venue` check carrying the venue's reason, returns the strategy to simulation, and releases
+   the hold. Without a gateway, a live allocation is blocked: real money cannot move.
+2. **Marking.** On each tick of a live treasury the engine reads `gateway.marks` and revalues every open position
+   (`applyMarks`): the change in value since the last mark is written as verified `income` or `loss`, together with a
+   signed `allocation` of the same amount, so `deployed` always equals what the positions are worth and a gain still
+   inside a position is never counted as cash the agent could spend or the user could withdraw. A strategy's
+   `allocatedCents` is therefore its value as last marked, which is also the mark the next change is measured from.
+   Then the daily loss limit and YOLO mode's stop loss are checked as on paper.
+3. **Exiting.** A retirement, the daily loss limit, and the stop loss sell a live position through `gateway.exit`: the
+   strategy takes its new status at once, and the fill writes the difference from the last mark as income or loss and
+   then the `release` of what actually came back, with its transaction. A retirement is `executing` until the sale
+   fills. A sale the venue refuses leaves the position open and is reported; the next tick offers it to the venue
+   again.
+
+A strategy has at most one venue call in flight; a second one is blocked until the first settles, and no mark touches
+it meanwhile.
+
+A venue call lives in the engine's memory, so a restart loses its answer. Its decision stays `executing`, keeping its
+amount held, and its strategy is neither marked nor sold again. On startup, before the first tick, the control plane
+lists those decisions (`executingDecisions`) and the sales a stop or a limit started (`pendingExits`), asks the venue
+what actually happened to each (whether a transaction for the decision exists, and what it moved), and settles each
+with `settleEntry` or `settleExit` from the venue's answer: a fill writes the ledger exactly as the venue's own answer
+would have, and an error blocks the entry (releasing its hold) or leaves the position for the next tick to sell. So
+nothing is counted twice and nothing is sold twice.
+
+A transaction links to its block explorer through `explorerTxUrl` (and an address through `explorerAddressUrl`) in
+[`chain.ts`](../core/src/chain.ts), the one place the explorers are named. Paper strategies never reach a venue: on paper, a strategy that names one runs on the paper market's
+simulation of it (savings accrues 4–6% a year by the engine's clock and never loses; a swap settles in both
+directions, bounded by its stop), so the demo shows the same venues a live treasury uses.
 
 ## The allocator
 

@@ -5,7 +5,8 @@
  */
 
 /**
- * The app's root: toasts, sign-in where configured, the client, the workspace, and the two pages.
+ * The app's root: toasts, sign-in where configured, the client, the workspace, the two pages, and
+ * the money dialogs (Add funds and Withdraw), which any view opens through `openFunds`.
  *
  * {@link Shell} makes the client for this build (`createClient`: live with a control plane, the
  * in-browser demo without one), loads the workspace through `useWorkspace`, and only then renders
@@ -25,7 +26,8 @@ import { accessToken } from '../lib/supabase.ts';
 import { useWorkspace } from '../lib/useWorkspace.ts';
 import { AuthGate, DemoBanner } from './Auth.tsx';
 import { Billing } from './billing/Billing.tsx';
-import { AppContext, type Account, type AppValue, type PanelTab } from './state.tsx';
+import { Funds } from './funds/Funds.tsx';
+import { AppContext, type Account, type AppValue, type FundsDialog, type PanelTab } from './state.tsx';
 import { ToastProvider } from './Toasts.tsx';
 import { TopBar } from './TopBar.tsx';
 import { Button, useMinWidth } from './ui.tsx';
@@ -64,6 +66,7 @@ function Shell({ account }: { account: Account | null }) {
   const { route, params } = useRoute();
   const desktop = useMinWidth(1024);
   const [tab, setTab] = useState<PanelTab | 'chat'>(() => (window.matchMedia('(min-width: 1024px)').matches ? 'earnings' : 'chat'));
+  const [funds, setFunds] = useState<FundsDialog | null>(null);
 
   useEffect(() => {
     let canceled = false;
@@ -96,7 +99,7 @@ function Shell({ account }: { account: Account | null }) {
   );
 
   const value = useMemo<AppValue | null>(
-    () => (client && ws.snapshot ? { ws, snapshot: ws.snapshot, client, account, openTab } : null),
+    () => (client && ws.snapshot ? { ws, snapshot: ws.snapshot, client, account, openTab, openFunds: setFunds } : null),
     [client, ws, account, openTab],
   );
 
@@ -123,6 +126,7 @@ function Shell({ account }: { account: Account | null }) {
           <Workspace desktop={desktop} tab={tab} onTab={setTab} />
         )}
       </div>
+      <Funds open={funds} onClose={() => setFunds(null)} />
     </AppContext.Provider>
   );
 }

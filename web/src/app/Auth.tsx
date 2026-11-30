@@ -135,7 +135,7 @@ export function SignIn() {
             </p>
           ) : null}
         </div>
-        <p className="mt-6 text-center text-[11px] leading-relaxed text-mist/30">New accounts start with paper money. Nothing real moves until you choose a plan and say so.</p>
+        <p className="mt-6 text-center text-[11px] leading-relaxed text-mist/30">New accounts start with paper money. Nothing real moves until you add funds, and big moves wait for you.</p>
       </div>
     </main>
   );
@@ -203,7 +203,7 @@ export function DemoBanner() {
     <div className="relative flex h-8 shrink-0 items-center justify-center gap-2 border-b border-line bg-gradient-to-r from-violet/15 via-sunset/10 to-amber/15 px-10 text-[12px] text-mist/70">
       <span className="size-1.5 shrink-0 rounded-full bg-amber" aria-hidden />
       <p className="truncate">
-        <span className="font-medium text-mist">Demo mode</span> · paper money · scripted agent
+        <span className="font-medium text-mist">Demo mode</span> · simulated money · scripted agent
         <span className="hidden sm:inline"> — connect a backend to run your own</span>
       </p>
       <button type="button" onClick={dismiss} className="absolute right-2 rounded-md p-1 text-mist/45 hover:text-mist" aria-label="Dismiss the demo banner">

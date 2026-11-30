@@ -13,7 +13,9 @@
  * follows `ledger.entry` events: when verified income lands, the kinetic growth arrow plays beside
  * the total and the number glows, once, so a gain is felt without the panel turning into a slot
  * machine. Every figure is a fold of the ledger (`deriveTreasury`), and each entry says whether it
- * is verified or still pending, so what the agent claims is never shown as confirmed.
+ * is verified or still pending, so what the agent claims is never shown as confirmed; an entry the
+ * chain confirmed links to its transaction. Add funds and Withdraw sit under the total, and while
+ * the money is paper a line says how the first deposit takes the agent live.
  * @module
  */
 import type { LedgerEntry, LedgerKind, Strategy } from '@awa/core';
@@ -24,6 +26,7 @@ import {
   BadgeCheck,
   Clock,
   Cpu,
+  ExternalLink,
   Receipt,
   TrendingDown,
   TrendingUp,
@@ -35,7 +38,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { KineticMark } from '../../motion/index.ts';
 import { humanize, isFee, isTransfer, percent, returnOn, STRATEGY_STATUS, timeAgo } from '../../lib/format.ts';
 import { useApp } from '../state.tsx';
-import { Card, Chip, EmptyState, Money, SectionTitle, useNow } from '../ui.tsx';
+import { Button, Card, Chip, EmptyState, Money, SectionTitle, useNow } from '../ui.tsx';
 import { EquityChart } from './EquityChart.tsx';
 
 /** The icon and color of each kind of ledger entry. */
@@ -46,6 +49,7 @@ const KIND: Record<LedgerKind, { icon: LucideIcon; color: string; label: string 
   loss: { icon: TrendingDown, color: 'text-loss bg-loss/12', label: 'Loss' },
   expense: { icon: Receipt, color: 'text-amber bg-amber/10', label: 'Expense' },
   compute: { icon: Cpu, color: 'text-[#b88aff] bg-violet/12', label: 'Compute' },
+  fee: { icon: Receipt, color: 'text-mist/70 bg-white/5', label: 'Plan fee' },
   allocation: { icon: ArrowRightLeft, color: 'text-mist/60 bg-white/5', label: 'Allocated' },
   release: { icon: Undo2, color: 'text-mist/60 bg-white/5', label: 'Released' },
 };
@@ -105,6 +109,11 @@ export function LedgerRow({ entry: e, strategy, now }: { entry: LedgerEntry; str
           <span className="inline-flex items-center gap-1 text-[10px] text-gain/80">
             <BadgeCheck className="size-3" aria-hidden />
             Verified
+            {e.tx ? (
+              <a href={e.tx.url} target="_blank" rel="noreferrer noopener" className="-my-1 ml-0.5 rounded p-0.5 text-mist/45 hover:bg-white/5 hover:text-mist" title="View the transaction" aria-label="View the transaction on the block explorer">
+                <ExternalLink className="size-3" aria-hidden />
+              </a>
+            ) : null}
           </span>
         ) : (
           <span className="inline-flex items-center gap-1 text-[10px] text-amber/80">
@@ -142,7 +151,7 @@ function Tile({ label, cents, swatch, hint }: { label: string; cents: number; sw
  * @returns The hero, the curve, the breakdown, the strategies, and the money log.
  */
 export function Earnings() {
-  const { snapshot, ws } = useApp();
+  const { snapshot, ws, openFunds } = useApp();
   const now = useNow(30_000);
   const t = snapshot.treasury;
   const [range, setRange] = useState<Range>('7d');
@@ -185,7 +194,8 @@ export function Earnings() {
 
   const test = FILTERS.find((f) => f.id === filter)?.test ?? (() => true);
   const entries = snapshot.ledger.filter(test);
-  const verified = snapshot.ledger.filter((e) => e.verified).length;
+  const counted = t.mode === 'live' ? snapshot.ledger.filter((e) => e.mode === 'live') : snapshot.ledger;
+  const verified = counted.filter((e) => e.verified).length;
   const ret = returnOn(t.netPnlCents, t.contributedCents);
   const parts = [
     { label: 'Available', cents: t.availableCents, swatch: 'bg-[#ffcf72]' },
@@ -232,9 +242,24 @@ export function Earnings() {
             </p>
           </div>
         </div>
+        <div className="mt-3 grid grid-cols-2 gap-2">
+          <Button variant="primary" onClick={() => openFunds('deposit')}>
+            <ArrowDownToLine className="size-4" aria-hidden />
+            Add funds
+          </Button>
+          <Button variant="secondary" onClick={() => openFunds('withdraw')}>
+            <ArrowUpFromLine className="size-4" aria-hidden />
+            Withdraw
+          </Button>
+        </div>
+        {t.mode === 'paper' ? (
+          <p className="mt-2.5 rounded-xl border border-violet/25 bg-violet/[0.06] px-3 py-2.5 text-[12px] leading-relaxed text-mist/60">
+            Your agent is practicing with paper money. Add Bitcoin, Ether, or digital dollars and it goes live: the money lands in its own account on Base, and you can withdraw any time.
+          </p>
+        ) : null}
         <p className="mt-2.5 flex items-center gap-1.5 text-[11px] text-mist/40">
           <BadgeCheck className="size-3.5 text-gain/80" aria-hidden />
-          {verified} of {snapshot.ledger.length} entries verified by {t.mode === 'paper' ? 'the paper engine' : 'your connectors'}. Claims never count as earnings.
+          {verified} of {counted.length} {t.mode === 'paper' ? 'entries verified by the paper engine' : 'real-money entries verified on-chain'}. Claims never count as earnings.
         </p>
       </section>
 
@@ -349,6 +374,14 @@ export function Earnings() {
             <EmptyState icon={<Wallet className="size-4" />} title="Nothing here yet">
               {filter === 'losses' ? 'No losses so far. The risk engine caps what any one strategy can lose.' : 'Entries appear as your agent moves money.'}
             </EmptyState>
+            {filter === 'all' ? (
+              <div className="mt-3 flex justify-center">
+                <Button variant="primary" size="sm" onClick={() => openFunds('deposit')}>
+                  <ArrowDownToLine className="size-3.5" aria-hidden />
+                  Add funds
+                </Button>
+              </div>
+            ) : null}
           </div>
         )}
       </section>

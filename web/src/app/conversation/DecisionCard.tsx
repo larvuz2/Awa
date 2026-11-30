@@ -10,7 +10,8 @@
  *
  * A decision waiting for the user carries Approve and Decline, which call the client and show the
  * outcome as a toast; the engine re-runs the risk checks when it executes, so approving a stale
- * decision can still be blocked, and the card then shows that. Elsewhere the checks and the
+ * decision can still be blocked, and the card then shows that. A live decision waiting on its
+ * venue's fill reads "Executing on-chain" with a spinner until the chain answers. Elsewhere the checks and the
  * rationale fold away behind a summary line, so the history stays scannable.
  * @module
  */
@@ -32,7 +33,7 @@ import { useState, type ReactNode } from 'react';
 import { DECISION_STATUS, percent, timeAgo } from '../../lib/format.ts';
 import { useApp } from '../state.tsx';
 import { messageOf, useToast } from '../Toasts.tsx';
-import { Button, Chip, Money } from '../ui.tsx';
+import { Button, Chip, Money, Spinner } from '../ui.tsx';
 
 /** The icon and word of each kind of decision. */
 const KIND: Record<DecisionKind, { icon: LucideIcon; label: string }> = {
@@ -157,7 +158,10 @@ export function DecisionCard({ decision: d, collapsible = false, now = Date.now(
                     YOLO
                   </Chip>
                 ) : null}
-                <Chip tone={status.tone}>{status.label}</Chip>
+                <Chip tone={status.tone}>
+                  {d.status === 'executing' ? <Spinner className="size-3" /> : null}
+                  {status.label}
+                </Chip>
               </span>
             </div>
             <p className="mt-1 text-[15px] leading-snug font-medium text-mist">{d.title}</p>

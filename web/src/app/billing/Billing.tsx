@@ -5,20 +5,23 @@
  */
 
 /**
- * The billing page (`/app/billing`): what the user put in against what the agent earned, the plan
- * and its compute, the plans to move between, adding funds to the agent, the billing portal, and
- * the invoices.
+ * The account page (`/app/billing`): what the user put in against what the agent earned, the
+ * agent's own on-chain account with Add funds, Withdraw, and every deposit and withdrawal, the
+ * plan and its compute, the plans to move between, and, where the deployment takes cards, the
+ * card invoices.
  *
- * It reads `BillingSnapshot` from the client and the treasury from the workspace, and reads the
- * billing snapshot again whenever the subscription or a deposit changes. A plan change and a
- * deposit go through the client: live, the answer is Stripe's address and the browser goes there;
- * in the demo, the change is applied at once and a toast says no money moved. Stripe sends the
- * browser back with `?billing=success` or `?billing=canceled`, which becomes a toast; the landing
- * page's `?plan=<id>` arrives here too and preselects that plan.
+ * A plan is paid first from the agent's balance (`payFromBalance`): one month's price comes out of
+ * the cash outside strategies as a verified expense, so a user who funded their agent in crypto
+ * never needs a card. Each plan says how many months the cash covers; paper money cannot pay, so
+ * a paper workspace is offered Add funds instead. Card checkout is the second path, shown only
+ * where `billing.checkoutEnabled` says the deployment has Stripe: its answer is Stripe's address,
+ * and Stripe sends the browser back with `?billing=success` or `?billing=canceled`, which becomes
+ * a toast. The landing page's `?plan=<id>` arrives here too and preselects that plan. The billing
+ * snapshot is read again whenever the subscription changes.
  * @module
  */
-import { formatUsd, parseUsd, planById, type BillingSnapshot, type Plan, type PlanId } from '@awa/core';
-import { ArrowLeft, BadgeCheck, Check, CreditCard, ExternalLink, Gauge, Landmark, Receipt, Wallet } from 'lucide-react';
+import { formatUsd, planById, type BillingSnapshot, type Plan, type PlanId } from '@awa/core';
+import { ArrowDownToLine, ArrowLeft, BadgeCheck, Check, CreditCard, ExternalLink, Gauge, Receipt, Wallet } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AwaLoader } from '../../motion/index.ts';
 import type { PaymentResult } from '../../lib/client.ts';
@@ -26,10 +29,8 @@ import { percent, returnOn, shortDate } from '../../lib/format.ts';
 import { dropParams, navigate, useRoute } from '../../lib/router.ts';
 import { useApp } from '../state.tsx';
 import { messageOf, useToast } from '../Toasts.tsx';
+import { WalletCard } from '../funds/WalletCard.tsx';
 import { Button, Card, Chip, EmptyState, Money, SectionTitle } from '../ui.tsx';
-
-/** The amounts offered for adding funds, in cents. */
-const PRESETS = [5_000, 10_000, 50_000, 100_000];
 
 const STATUS_TONE = { active: 'gain', trialing: 'violet', past_due: 'loss', canceled: 'neutral', none: 'neutral' } as const;
 const STATUS_LABEL = { active: 'Active', trialing: 'Trial', past_due: 'Past due', canceled: 'Canceled', none: 'No plan' } as const;
@@ -45,14 +46,12 @@ function isPlanId(value: string | null, plans: Plan[]): value is PlanId {
  * @returns The page, or the loader while the billing snapshot loads.
  */
 export function Billing() {
-  const { client, snapshot, ws } = useApp();
+  const { client, snapshot, ws, openFunds } = useApp();
   const toast = useToast();
   const { params } = useRoute();
   const [billing, setBilling] = useState<BillingSnapshot | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
-  const [amount, setAmount] = useState<number>(10_000);
-  const [custom, setCustom] = useState('');
   const [chosen, setChosen] = useState<PlanId | null>(null);
   const plansRef = useRef<HTMLElement>(null);
   const t = snapshot.treasury;
@@ -71,7 +70,7 @@ export function Billing() {
   useEffect(
     () =>
       ws.onEvent((e) => {
-        if (e.type === 'subscription.updated' || (e.type === 'ledger.entry' && e.entry.kind === 'deposit')) load();
+        if (e.type === 'subscription.updated') load();
       }),
     [ws, load],
   );
@@ -105,7 +104,7 @@ export function Billing() {
   };
 
   const checkout = async (plan: Plan) => {
-    setBusy(`plan:${plan.id}`);
+    setBusy(`card:${plan.id}`);
     try {
       follow(await client.checkout(plan.id), `${plan.name} plan`);
       setChosen(null);
@@ -116,19 +115,15 @@ export function Billing() {
     }
   };
 
-  const customCents = custom ? parseUsd(custom) : null;
-  const depositCents = custom ? customCents : amount;
-  const deposit = async () => {
-    if (!depositCents || depositCents < 100) {
-      toast({ tone: 'error', title: 'Choose an amount', body: 'Add at least $1.00.' });
-      return;
-    }
-    setBusy('deposit');
+  const payFromBalance = async (plan: Plan) => {
+    setBusy(`balance:${plan.id}`);
     try {
-      follow(await client.deposit(depositCents), `${formatUsd(depositCents)} added to your agent`);
-      setCustom('');
+      await ws.payFromBalance(plan.id);
+      setChosen(null);
+      toast({ tone: 'success', title: `You’re on ${plan.name}`, body: `${formatUsd(plan.priceMonthlyCents)} paid from your agent’s balance. It shows in the money log.` });
+      load();
     } catch (err) {
-      toast({ tone: 'error', title: 'Could not add funds', body: messageOf(err) });
+      toast({ tone: 'error', title: 'Could not pay from the balance', body: messageOf(err) });
     } finally {
       setBusy(null);
     }
@@ -169,6 +164,8 @@ export function Billing() {
   const usage = sub.computeBudgetCents > 0 ? Math.min(1, sub.computeUsedCents / sub.computeBudgetCents) : 0;
   const ret = returnOn(t.netPnlCents, t.contributedCents);
   const earnedShare = t.totalCents > 0 ? Math.max(0, t.netPnlCents) / Math.max(t.totalCents, 1) : 0;
+  const live = t.mode === 'live';
+  const cash = live ? Math.max(0, t.availableCents + t.protectedCents) : 0;
 
   return (
     <div className="awa-scroll min-h-0 flex-1 overflow-y-auto">
@@ -179,8 +176,8 @@ export function Billing() {
         </button>
         <div className="mt-4 flex flex-wrap items-end justify-between gap-3">
           <div>
-            <h1 className="text-2xl font-semibold tracking-tight text-mist sm:text-3xl">Billing</h1>
-            <p className="mt-1 text-sm text-mist/50">Your plan, your agent's compute, and the money you give it to work with.</p>
+            <h1 className="text-2xl font-semibold tracking-tight text-mist sm:text-3xl">Your account</h1>
+            <p className="mt-1 text-sm text-mist/50">Your agent’s money, its own on-chain account, and your plan.</p>
           </div>
           {client.mode === 'demo' ? <Chip tone="violet">Demo · nothing is charged</Chip> : null}
         </div>
@@ -227,13 +224,15 @@ export function Billing() {
               </span>
               <span className="ml-auto hidden items-center gap-1 sm:flex">
                 <BadgeCheck className="size-3.5 text-gain/80" aria-hidden />
-                {t.mode === 'paper' ? 'Paper money, verified by the paper engine' : 'Verified by your connectors'}
+                {t.mode === 'paper' ? 'Paper money, verified by the paper engine' : 'Real money, verified on-chain'}
               </span>
             </div>
           </div>
         </Card>
 
-        <div className="mt-6 grid gap-4 lg:grid-cols-2">
+        <div className="mt-6 grid items-start gap-4 lg:grid-cols-2">
+          <WalletCard />
+
           <Card className="p-5">
             <SectionTitle right={<Chip tone={STATUS_TONE[sub.status]}>{STATUS_LABEL[sub.status]}</Chip>}>Your plan</SectionTitle>
             <div className="mt-3 flex items-baseline gap-2">
@@ -241,7 +240,7 @@ export function Billing() {
               <p className="text-sm text-mist/45">{current.priceMonthlyCents ? `${formatUsd(current.priceMonthlyCents)} / month` : 'Free'}</p>
             </div>
             <p className="mt-1 text-[13px] text-mist/50">
-              {sub.renewsAt ? `Renews ${shortDate(sub.renewsAt)}.` : current.priceMonthlyCents ? 'No renewal scheduled.' : 'No card needed.'} {current.live ? 'Live capital allowed.' : 'Paper capital only.'}
+              {sub.renewsAt ? `Paid through ${shortDate(sub.renewsAt)}.` : current.priceMonthlyCents ? 'No renewal scheduled.' : 'Nothing to pay.'} {current.live ? 'Real money allowed.' : live ? '' : 'Paper money only.'}
             </p>
             <div className="mt-5">
               <div className="flex items-center justify-between text-[12px]">
@@ -260,67 +259,25 @@ export function Billing() {
                 {usage >= 0.9 ? 'Almost used up: scheduled wake-ups pause at the budget. Upgrade for more.' : 'Scheduled wake-ups pause at the budget; your messages still get answers.'}
               </p>
             </div>
-            <div className="mt-5 flex flex-wrap gap-2">
-              <Button variant="secondary" size="sm" onClick={() => void portal()} disabled={busy === 'portal'}>
-                <ExternalLink className="size-3.5" aria-hidden />
-                Manage billing
-              </Button>
+            <div className="mt-5 rounded-xl bg-surface-2 px-3.5 py-3">
+              <p className="flex items-center gap-1.5 text-[12px] font-medium text-mist/75">
+                <Wallet className="size-3.5 text-mist/45" aria-hidden />
+                Paid from your agent’s balance
+              </p>
+              <p className="mt-1 text-[12px] leading-relaxed text-mist/50">
+                {live
+                  ? `Plans come out of the cash your agent holds outside strategies: ${formatUsd(cash)} right now. No card needed.`
+                  : 'Plans are paid from real money in your agent’s account, so no card is needed. Add funds and your agent goes live.'}
+              </p>
             </div>
-          </Card>
-
-          <Card className="p-5">
-            <SectionTitle>Add funds to your agent</SectionTitle>
-            <p className="mt-2 text-[13px] text-mist/50">
-              More capital, more room to work. The risk policy still protects {percent(snapshot.policy.protectedFraction)} of everything, and big moves still wait for you.
-            </p>
-            <div className="mt-4 grid grid-cols-4 gap-2" role="radiogroup" aria-label="Amount">
-              {PRESETS.map((c) => (
-                <button
-                  key={c}
-                  type="button"
-                  role="radio"
-                  aria-checked={!custom && amount === c}
-                  onClick={() => {
-                    setAmount(c);
-                    setCustom('');
-                  }}
-                  className={`h-10 rounded-xl text-[13px] font-semibold tabular ring-1 ring-inset transition ${
-                    !custom && amount === c ? 'bg-amber/12 text-amber ring-amber/50' : 'bg-surface-2 text-mist/75 ring-line hover:ring-[#3a3a4d]'
-                  }`}
-                >
-                  {formatUsd(c).replace('.00', '')}
-                </button>
-              ))}
-            </div>
-            <label className={`mt-2 flex h-10 items-center rounded-xl border bg-surface-2 px-3 ${custom && customCents === null ? 'border-loss/60' : custom ? 'border-amber/50' : 'border-line'}`}>
-              <span className="text-[13px] text-mist/40">$</span>
-              <input
-                inputMode="decimal"
-                value={custom}
-                onChange={(e) => setCustom(e.target.value)}
-                placeholder="Custom amount"
-                aria-label="Custom amount in dollars"
-                className="ml-1 min-w-0 flex-1 bg-transparent text-[13px] text-mist tabular outline-none placeholder:text-mist/30 focus-visible:outline-none"
-              />
-            </label>
-            <Button variant="primary" size="lg" className="mt-3 w-full" onClick={() => void deposit()} disabled={busy === 'deposit' || !depositCents}>
-              {busy === 'deposit' ? 'Adding…' : `Add ${depositCents ? formatUsd(depositCents) : 'funds'}`}
-            </Button>
-            <p className="mt-3 flex items-center justify-center gap-3 text-[12px] text-mist/40">
-              <span className="flex items-center gap-1">
-                <CreditCard className="size-3.5" aria-hidden />
-                Card
-              </span>
-              <span className="flex items-center gap-1">
-                <Landmark className="size-3.5" aria-hidden />
-                Bank
-              </span>
-              <span className="flex items-center gap-1">
-                <Wallet className="size-3.5" aria-hidden />
-                Wallet
-              </span>
-              <span className="text-mist/30">· Pay with card, bank, or wallet</span>
-            </p>
+            {billing.checkoutEnabled ? (
+              <div className="mt-4 flex flex-wrap gap-2">
+                <Button variant="secondary" size="sm" onClick={() => void portal()} disabled={busy === 'portal'}>
+                  <ExternalLink className="size-3.5" aria-hidden />
+                  Manage card billing
+                </Button>
+              </div>
+            ) : null}
           </Card>
         </div>
 
@@ -328,7 +285,7 @@ export function Billing() {
           <SectionTitle>Plans</SectionTitle>
           {chosen && chosen !== sub.planId ? (
             <p className="awa-arrive mt-3 rounded-xl border border-amber/30 bg-amber/[0.06] px-3.5 py-2.5 text-[13px] text-amber/90">
-              You picked {planById(chosen).name}. Confirm it below{billing.checkoutEnabled ? '' : ' once checkout is set up'}.
+              You picked {planById(chosen).name}. {live ? 'Confirm it below.' : 'Add funds to pay for it from your agent’s balance.'}
             </p>
           ) : null}
           <div className="mt-4 grid gap-4 md:grid-cols-3">
@@ -367,23 +324,28 @@ export function Billing() {
                       </li>
                     ) : null}
                   </ul>
-                  <Button
-                    className="mt-5 w-full"
-                    variant={isCurrent ? 'secondary' : up || picked ? 'primary' : 'secondary'}
-                    disabled={isCurrent || busy !== null || !billing.checkoutEnabled}
-                    onClick={() => void checkout(p)}
-                  >
-                    {isCurrent ? 'Current plan' : busy === `plan:${p.id}` ? 'One moment…' : up ? `Upgrade to ${p.name}` : `Switch to ${p.name}`}
-                  </Button>
+                  <PlanActions
+                    plan={p}
+                    isCurrent={isCurrent}
+                    up={up}
+                    picked={picked}
+                    live={live}
+                    cash={cash}
+                    busy={busy}
+                    card={billing.checkoutEnabled}
+                    onBalance={() => void payFromBalance(p)}
+                    onCard={() => void checkout(p)}
+                    onFund={() => openFunds('deposit')}
+                  />
                 </div>
               );
             })}
           </div>
-          {!billing.checkoutEnabled ? <p className="mt-3 text-[12px] text-mist/40">Checkout is not set up on this deployment yet.</p> : null}
         </section>
 
-        <section className="mt-10" aria-label="Invoices">
-          <SectionTitle>Invoices</SectionTitle>
+        {billing.checkoutEnabled || billing.invoices.length ? (
+        <section className="mt-10" aria-label="Card invoices">
+          <SectionTitle>Card invoices</SectionTitle>
           {billing.invoices.length ? (
             <Card className="mt-3 overflow-hidden">
               <div className="awa-scroll overflow-x-auto">
@@ -422,13 +384,96 @@ export function Billing() {
             </Card>
           ) : (
             <div className="mt-3">
-              <EmptyState icon={<Receipt className="size-4" />} title="No invoices yet">
-                Plan payments and deposits show up here with their receipts.
+              <EmptyState icon={<Receipt className="size-4" />} title="No card invoices yet">
+                Plans paid by card show up here with their receipts. Plans paid from the balance are in the money log.
               </EmptyState>
             </div>
           )}
         </section>
+        ) : null}
       </div>
+    </div>
+  );
+}
+
+/** Props of {@link PlanActions}. */
+interface PlanActionsProps {
+  plan: Plan;
+  isCurrent: boolean;
+  up: boolean;
+  picked: boolean;
+  live: boolean;
+  /** Cash outside strategies, in cents; zero for paper money. */
+  cash: number;
+  busy: string | null;
+  /** Whether the deployment takes cards. */
+  card: boolean;
+  onBalance: () => void;
+  onCard: () => void;
+  onFund: () => void;
+}
+
+/**
+ * Renders a plan card's actions: pay from the balance first, by card second where the deployment
+ * takes cards, and what the balance covers.
+ *
+ * @returns The buttons and a line under them.
+ */
+function PlanActions({ plan, isCurrent, up, picked, live, cash, busy, card, onBalance, onCard, onFund }: PlanActionsProps) {
+  const price = plan.priceMonthlyCents;
+  const label = up ? `Upgrade to ${plan.name}` : `Switch to ${plan.name}`;
+  if (isCurrent) {
+    return (
+      <Button className="mt-5 w-full" variant="secondary" disabled>
+        Current plan
+      </Button>
+    );
+  }
+  if (price === 0) {
+    if (card) {
+      return (
+        <Button className="mt-5 w-full" variant="secondary" disabled={busy !== null} onClick={onCard}>
+          {busy === `card:${plan.id}` ? 'One moment…' : label}
+        </Button>
+      );
+    }
+    return (
+      <div className="mt-5 space-y-2">
+        <Button className="w-full" variant="secondary" disabled>
+          {plan.name} when your month ends
+        </Button>
+        <p className="text-center text-[11px] text-mist/40">Plans paid from the balance are paid a month at a time.</p>
+      </div>
+    );
+  }
+  const months = Math.floor(cash / price);
+  const covered = live && months >= 1;
+  return (
+    <div className="mt-5 space-y-2">
+      {covered ? (
+        <Button className="w-full" variant={up || picked ? 'primary' : 'secondary'} disabled={busy !== null} onClick={onBalance}>
+          <Wallet className="size-4" aria-hidden />
+          {busy === `balance:${plan.id}` ? 'Paying…' : `Pay ${formatUsd(price).replace(/\.00$/, '')} from balance`}
+        </Button>
+      ) : (
+        <Button className="w-full" variant={up || picked ? 'primary' : 'secondary'} onClick={onFund}>
+          <ArrowDownToLine className="size-4" aria-hidden />
+          Add funds to {up ? 'upgrade' : 'switch'}
+        </Button>
+      )}
+      {card ? (
+        <Button className="w-full" variant="ghost" size="sm" disabled={busy !== null} onClick={onCard}>
+          <CreditCard className="size-3.5" aria-hidden />
+          {busy === `card:${plan.id}` ? 'One moment…' : 'Pay by card instead'}
+        </Button>
+      ) : null}
+      <p className="text-center text-[11px] text-mist/40">
+        {covered
+          ? `Your balance covers ${months > 12 ? 'over a year' : months === 1 ? 'one month' : `${months} months`} of ${plan.name}.`
+          : live
+            ? `Your cash outside strategies is ${formatUsd(cash)}; ${plan.name} needs ${formatUsd(price)}.`
+            : 'Paid from real money in your agent’s balance.'}
+      </p>
     </div>
   );
 }

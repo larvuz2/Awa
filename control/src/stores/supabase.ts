@@ -5,21 +5,22 @@
  */
 
 /**
- * The control store on Supabase Postgres (`supabase/migrations/20261128000000_awa.sql`), through
- * the service-role client.
+ * The control store on Supabase Postgres (`supabase/migrations/`, in order: the schema, then the
+ * crypto rails' tables), through the service-role client.
  *
  * **What a persist writes.** Every event is inserted into `events`; the snapshot it led to replaces
  * `workspaces.snapshot` with its `seq`; and the record the event names is written to its own table:
  * a ledger entry is inserted and never updated (`on conflict do nothing`, so a retried write cannot
  * trip the ledger's immutability trigger), decisions, strategies, connectors, library items,
- * subagents, the policy, and the subscription are upserted, a message is written whole once it is
+ * subagents, the policy, the subscription, the wallet, deposits, and withdrawals are upserted, a message is written whole once it is
  * created or done, and a run's cost goes to `compute_usage`. Text deltas and tool rows are carried by
  * the events and the snapshot only; the message row catches up when the message is done.
  *
  * **Batching.** A turn streams a delta event per fragment of text, so writes are gathered per user
  * for a moment and sent as one batch: one insert of every event, one upsert per table, one snapshot.
  * Batches of one user are written strictly one after another, in `seq` order. An event that records
- * money or a decision (`ledger.entry`, `decision.updated`, `strategy.updated`, `run.finished`) is
+ * money or a decision (`ledger.entry`, `decision.updated`, `strategy.updated`, `run.finished`, and
+ * the wallet, deposit, and withdrawal events) is
  * sent at once instead of after the gathering delay, and its `persist` resolves only once it is
  * written; the rest resolve once queued. A batch that fails is put back at the front of the queue
  * and retried, so nothing is dropped while the database is briefly away; every write in a batch is
@@ -35,7 +36,7 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import type { SessionKey, SessionStore, SessionStoreEntry } from '@anthropic-ai/claude-agent-sdk';
 import { z } from 'zod';
-import { applyEvent, type AwaEvent, type Invoice, type WorkspaceSnapshot } from '@awa/core';
+import { applyEvent, type AwaEvent, type ChainId, type Deposit, type Invoice, type Wallet, type Withdrawal, type WorkspaceSnapshot } from '@awa/core';
 import { messageOf } from '../errors.ts';
 import { isAwaEvent, isRecord, isSnapshot } from './guards.ts';
 import type { AgentSession, ControlStore, TaskKind } from './types.ts';
@@ -53,7 +54,15 @@ const MAX_REPLAY = 2_000;
 const PAGE = 1_000;
 
 /** Events whose `persist` resolves only once written. */
-const DURABLE = new Set<AwaEvent['type']>(['ledger.entry', 'decision.updated', 'strategy.updated', 'run.finished']);
+const DURABLE = new Set<AwaEvent['type']>([
+  'ledger.entry',
+  'decision.updated',
+  'strategy.updated',
+  'run.finished',
+  'wallet.updated',
+  'deposit.updated',
+  'withdrawal.updated',
+]);
 
 /** What a store logs. */
 export interface StoreLog {
@@ -291,6 +300,28 @@ export class SupabaseStore implements ControlStore {
     return claimed === true;
   }
 
+  async getChainCursor(chain: ChainId): Promise<number | null> {
+    const { data, error } = await this.db.from('chain_cursors').select('block').eq('chain', chain).maybeSingle();
+    if (error) throw new Error(`read chain cursor: ${error.message}`);
+    const row = z.object({ block: z.coerce.number().int() }).safeParse(data);
+    return row.success ? row.data.block : null;
+  }
+
+  async setChainCursor(chain: ChainId, block: number): Promise<void> {
+    await this.write('chain_cursors', this.db.from('chain_cursors').upsert({ chain, block, updated_at: new Date().toISOString() }));
+  }
+
+  async getVenueOperation(userId: string, key: string): Promise<string | null> {
+    const { data, error } = await this.db.from('venue_operations').select('operation').eq('user_id', userId).eq('key', key).maybeSingle();
+    if (error) throw new Error(`read venue operation: ${error.message}`);
+    const row = z.object({ operation: z.string() }).safeParse(data);
+    return row.success ? row.data.operation : null;
+  }
+
+  async setVenueOperation(userId: string, key: string, operation: string): Promise<void> {
+    await this.write('venue_operations', this.db.from('venue_operations').upsert({ user_id: userId, key, operation }, { onConflict: 'user_id,key' }));
+  }
+
   async flush(): Promise<void> {
     await Promise.all([...new Set([...this.pending.keys(), ...this.chains.keys()])].map((u) => this.drain(u)));
   }
@@ -376,6 +407,15 @@ export class SupabaseStore implements ControlStore {
         case 'subagent.updated':
           put('subagents', e.subagent.id, subagentRow(userId, e.subagent));
           break;
+        case 'wallet.updated':
+          put('wallets', userId, walletRow(userId, e.wallet));
+          break;
+        case 'deposit.updated':
+          put('deposits', e.deposit.id, depositRow(userId, e.deposit));
+          break;
+        case 'withdrawal.updated':
+          put('withdrawals', e.withdrawal.id, withdrawalRow(userId, e.withdrawal));
+          break;
         case 'message.created':
         case 'message.done': {
           const id = e.type === 'message.created' ? e.message.id : e.messageId;
@@ -403,7 +443,7 @@ export class SupabaseStore implements ControlStore {
       );
     }
     for (const [table, rows] of tables) {
-      const onConflict = table === 'compute_usage' ? 'user_id,run_id' : 'user_id,id';
+      const onConflict = table === 'compute_usage' ? 'user_id,run_id' : table === 'wallets' ? 'user_id' : 'user_id,id';
       await this.write(table, this.db.from(table).upsert([...rows.values()], { onConflict }));
     }
     if (policy) await this.write('policies', this.db.from('policies').upsert(policyRow(userId, snapshot)));
@@ -552,6 +592,7 @@ function ledgerRow(userId: string, e: Snapshot['ledger'][number]): Record<string
     run_id: e.runId ?? null,
     verified: e.verified,
     mode: e.mode ?? 'paper',
+    tx: e.tx ?? null,
   };
 }
 
@@ -589,6 +630,8 @@ function strategyRow(userId: string, s: Snapshot['strategies'][number]): Record<
     probability_of_success: s.probabilityOfSuccess,
     realized_revenue_cents: s.realizedRevenueCents,
     realized_expenses_cents: s.realizedExpensesCents,
+    venue: s.venue ?? null,
+    accrued_through: s.accruedThrough ?? null,
     created_at: s.createdAt,
     updated_at: s.updatedAt,
   };
@@ -648,5 +691,44 @@ function messageRow(userId: string, m: Snapshot['messages'][number]): Record<str
     subagent_ids: m.subagentIds,
     decision_ids: m.decisionIds,
     done: m.done,
+  };
+}
+
+function walletRow(userId: string, w: Wallet): Record<string, unknown> {
+  return { user_id: userId, chain: w.chain, address: w.address, custody: w.custody, created_at: w.createdAt };
+}
+
+function depositRow(userId: string, d: Deposit): Record<string, unknown> {
+  return {
+    user_id: userId,
+    id: d.id,
+    at: d.at,
+    asset: d.asset,
+    method: d.method,
+    status: d.status,
+    requested_cents: d.requestedCents ?? null,
+    credited_cents: d.creditedCents ?? null,
+    pay_address: d.payAddress ?? null,
+    pay_amount: d.payAmount ?? null,
+    invoice_url: d.invoiceUrl ?? null,
+    expires_at: d.expiresAt ?? null,
+    ref: d.ref,
+    tx: d.tx ?? null,
+    updated_at: new Date().toISOString(),
+  };
+}
+
+function withdrawalRow(userId: string, w: Withdrawal): Record<string, unknown> {
+  return {
+    user_id: userId,
+    id: w.id,
+    at: w.at,
+    amount_cents: w.amountCents,
+    address: w.address,
+    chain: w.chain,
+    status: w.status,
+    tx: w.tx ?? null,
+    error: w.error ?? null,
+    updated_at: new Date().toISOString(),
   };
 }

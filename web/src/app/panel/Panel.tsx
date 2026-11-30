@@ -5,7 +5,7 @@
  */
 
 /**
- * The dynamic right panel: Earnings (the default), Decisions, Agents, Library, and Connectors, with
+ * The dynamic right panel: Earnings (the default), Decisions, Agents, Library, and Settings, with
  * tabs that react to what the agent does.
  *
  * {@link usePanelSignals} follows the event stream and turns it into signals on the tabs, each
@@ -23,7 +23,7 @@ import { useApp } from '../state.tsx';
 import { useToast } from '../Toasts.tsx';
 import { Badge } from '../ui.tsx';
 import { Agents } from './Agents.tsx';
-import { Connectors } from './Connectors.tsx';
+import { Settings } from './Settings.tsx';
 import { Decisions } from './Decisions.tsx';
 import { Earnings } from './Earnings.tsx';
 import { Library } from './Library.tsx';
@@ -34,7 +34,7 @@ export const TABS: { id: PanelTab; label: string; icon: LucideIcon }[] = [
   { id: 'decisions', label: 'Decisions', icon: Scale },
   { id: 'agents', label: 'Agents', icon: Bot },
   { id: 'library', label: 'Library', icon: Images },
-  { id: 'connectors', label: 'Settings', icon: SlidersHorizontal },
+  { id: 'settings', label: 'Settings', icon: SlidersHorizontal },
 ];
 
 /** How long the tabs must go untouched before an approval brings its tab forward. */
@@ -105,7 +105,7 @@ export function usePanelSignals(tab: PanelTab | 'chat', show: (tab: PanelTab) =>
       decisions: snapshot.decisions.filter((d) => d.status === 'awaiting_approval').length,
       agents: snapshot.subagents.filter((a) => a.status === 'spawning' || a.status === 'working').length,
       library: unseen,
-      connectors: 0,
+      settings: 0,
     },
     pulse,
     glow,
@@ -130,8 +130,8 @@ export function PanelContent({ tab }: { tab: PanelTab }) {
       return <Agents />;
     case 'library':
       return <Library />;
-    case 'connectors':
-      return <Connectors />;
+    case 'settings':
+      return <Settings />;
   }
 }
 
@@ -149,7 +149,7 @@ const BADGE_TONE: Record<PanelTab, 'loss' | 'amber' | 'violet'> = {
   decisions: 'loss',
   agents: 'violet',
   library: 'amber',
-  connectors: 'violet',
+  settings: 'violet',
 };
 
 /**

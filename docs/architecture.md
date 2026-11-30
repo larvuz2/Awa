@@ -26,7 +26,7 @@ intent into proposals; the risk engine decides; the engine executes and records.
 | Part | What it is | Where it runs |
 | --- | --- | --- |
 | [`core/`](../core) | Records, the event stream, the HTTP contract, the catalog, the economics, and the engine | Inside the control plane and inside the browser |
-| [`control/`](../control) | The control plane: the API, the agent runtime on the Claude Agent SDK, the Supabase store, Stripe billing, and the scheduler | Google Cloud Run |
+| [`control/`](../control) | The control plane: the API, the agent runtime on the Claude Agent SDK, the Supabase store, the crypto rails, Stripe billing, and the scheduler | Google Cloud Run or Modal |
 | [`web/`](../web) | The landing page and the app; the in-browser demo when no backend is configured | Netlify |
 | [`supabase/`](../supabase) | Accounts, workspaces, the ledger, decisions, strategies, the library, and the event log | A Supabase project |
 | [`agent/`](../agent) | The principal agent's constitution and its specialists | Read by the control plane's runtime |
@@ -67,13 +67,15 @@ The control plane wires the engine to the outside world:
 | [`auth.ts`](../control/src/auth.ts) | Resolving a Supabase access token to a user; without Supabase, the one local user |
 | [`runtime/`](../control/src/runtime) | The principal agent on the Claude Agent SDK (`claude.ts`), the mapping of what the SDK reports to AWA's events (`mapping.ts`), and the specialists read from [`agent/`](../agent) (`specialists.ts`) |
 | [`stores/`](../control/src/stores) | The `Store` over Supabase's Postgres (`supabase.ts`), and the memory store with an optional JSON file (`memory.ts`) |
-| [`billing.ts`](../control/src/billing.ts) | Stripe: plan checkout, deposits, the customer portal, and the webhook |
+| [`crypto/`](../control/src/crypto) | Real money, USDC on Base: custody of each agent's own account (`cdp.ts`), reading the chain (`reader.ts`), the venues the engine moves live capital through (`gateway.ts`), deposits from the chain (`watcher.ts`) and from NOWPayments (`nowpayments.ts`), the money routes (`rails.ts`), and the settling of venue calls a restart cut off (`recovery.ts`) |
+| [`billing.ts`](../control/src/billing.ts) | Stripe: plan subscriptions by card, the customer portal, and the webhook |
 | [`scheduler.ts`](../control/src/scheduler.ts) | The agent's clock: paper-market ticks and scheduled wake-ups, each claimed so it runs once |
 | [`config.ts`](../control/src/config.ts) | The configuration, read once from the environment |
 
 Every integration switches on when its keys are present. With no Supabase it runs as one local user, with records in
 memory (mirrored to a JSON file under `AWA_DATA_DIR` when set); with no `ANTHROPIC_API_KEY` it runs the scripted
-runtime; with no Stripe keys checkout is off. That is how `npm run dev` works with no keys.
+runtime; with no Stripe keys checkout is off; with no CDP keys real money is off and every workspace stays on paper.
+That is how `npm run dev` works with no keys.
 
 ### `@awa/web`
 
@@ -164,9 +166,46 @@ The agent's state (`AgentState`) is also which motion of the AWA mark the interf
 | `income` | Kinetic Growth Arrow | Income was confirmed |
 | loading | Horizon Rise | The interface is loading data (an interface state, not an `AgentState`) |
 
+## The money path
+
+Real money in AWA is digital dollars: USDC on Base, one to the dollar, so every amount stays in integer cents. It
+lives in the user's own on-chain account, and the agent never holds a key to it.
+
+```
+ user's coins ──▶ deposit ──▶ agent's wallet (USDC on Base) ──▶ venues ──▶ wallet ──▶ withdrawal ──▶ user's address
+  BTC, ETH, SOL,   direct transfer,   a CDP smart account,         savings vault,           USDC on Base,
+  USDT, USDC       or NOWPayments     one per user                 ETH, Bitcoin             the user's request only
+```
+
+1. **Wallet.** On the user's first `GET /v1/wallet`, custody (Coinbase Developer Platform Server Wallets) finds or
+   creates the user's smart account by a name derived from their id, and the engine records it (`wallet.updated`).
+   A paymaster pays its gas, so the user never needs ETH.
+2. **Deposit.** USDC sent straight to the address is seen by the chain watcher in the USDC `Transfer` logs (each
+   minute, up to a confirmed block) and credited for exactly what arrived, with its transaction; ETH sent there is
+   swapped to USDC and credited at what the swap delivered. A deposit in another coin is a NOWPayments payment paid
+   out to the same address as USDC: its signed notification is verified, its state read back from NOWPayments, and
+   the credit is the payout transaction's USDC transfer, read from the chain. Either way the credit's reference is
+   the transfer itself, so the engine credits it once however many times it is reported. The first live deposit
+   takes a paper workspace live.
+3. **Venues.** A live strategy names a venue of the catalog. When the risk engine and, where needed, the user say yes,
+   the engine marks the decision `executing`, holding its amount, and the gateway acts on the user's account: an
+   `approve` and `deposit` into the ERC-4626 vault, or a swap into WETH or cbBTC. The ledger is written from the
+   confirmed fill and its transaction, never from what was asked. Each tick values open positions from the chain
+   (the vault's `convertToAssets`, a swap quote back to USDC) and writes the change as verified income or loss. Every
+   move of one account runs one at a time, and each accepted operation is journaled, so a restart settles it from
+   the chain instead of sending it twice.
+4. **Withdrawal.** Only the user's own `POST /v1/withdrawals` sends money out. The address is checked (a valid,
+   checksummed Base address, not the wallet itself or a token contract), the engine holds the amount against the cash
+   outside strategies, custody sends the USDC, and the engine writes the verified `withdrawal` entry with its
+   transaction, or releases the hold when the transfer definitely failed. A transfer whose confirmation is late stays
+   `sending`, never released on a guess.
+
+Plans can be paid from the same balance (`POST /v1/billing/pay-from-balance`, a verified `fee` entry); Stripe bills
+plans by card and never funds a treasury.
+
 ## Data and isolation
 
 Every record belongs to one user. The control plane resolves the user from the access token and scopes every read and
 write to them, and the database's row-level security enforces the same, so no route, query, or tool can reach another
-user's workspace. The ledger table accepts inserts only. Connector credentials stay in the control plane and the
-database; they never reach the browser, the event stream, or a log.
+user's workspace. The ledger table accepts inserts only. Connector, custody, and deposit-provider credentials stay in
+the control plane; they never reach the agent's process, the browser, the event stream, or a log.

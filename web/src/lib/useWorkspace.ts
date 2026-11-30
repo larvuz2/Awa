@@ -23,7 +23,19 @@
  * through {@link WorkspaceValue.onEvent} instead of diffing snapshots.
  * @module
  */
-import { applyEvent, type AwaEvent, type AwaEventBody, type RiskPolicy, type WorkspaceSnapshot } from '@awa/core';
+import {
+  applyEvent,
+  type AwaEvent,
+  type AwaEventBody,
+  type CreateDepositBody,
+  type CreateWithdrawalBody,
+  type Deposit,
+  type PlanId,
+  type RiskPolicy,
+  type WalletResponse,
+  type Withdrawal,
+  type WorkspaceSnapshot,
+} from '@awa/core';
 import { useCallback, useEffect, useMemo, useReducer, useRef } from 'react';
 import type { AwaClient, ConnectionStatus } from './client.ts';
 
@@ -118,16 +130,24 @@ export interface WorkspaceValue {
   setPaused(paused: boolean): Promise<void>;
   approve(decisionId: string): Promise<void>;
   reject(decisionId: string): Promise<void>;
-  setConnector(connectorId: string, connected: boolean): Promise<void>;
   updatePolicy(patch: Partial<RiskPolicy>): Promise<void>;
+  /** Reads the agent's on-chain account, opening it on first use, and folds it into the snapshot. */
+  wallet(): Promise<WalletResponse>;
+  /** Starts a deposit; its progress follows as `deposit.updated` events. */
+  createDeposit(body: CreateDepositBody): Promise<Deposit>;
+  /** Starts a withdrawal; its progress follows as `withdrawal.updated` events. */
+  createWithdrawal(body: CreateWithdrawalBody): Promise<Withdrawal>;
+  /** Pays a plan's month from the agent's balance. */
+  payFromBalance(planId: PlanId): Promise<void>;
 }
 
 /**
  * Loads the workspace, follows its events, and exposes the actions.
  *
  * Each action's result is folded into the snapshot at once as the event it stands for (a decision,
- * a connector, the policy, the paused flag), so the screen answers the click before the stream echoes it; the
- * echo is an upsert of the same record and changes nothing. A failed action rejects with the
+ * the policy, the paused flag, the wallet, a deposit, a withdrawal, the plan), so the screen answers
+ * the click before the stream echoes it; the echo is an upsert of the same record and changes
+ * nothing. A failed action rejects with the
  * server's message for the caller to show.
  *
  * @param client The client, or `null` while it is being made.
@@ -212,13 +232,28 @@ export function useWorkspace(client: AwaClient | null): WorkspaceValue {
         const decision = await need().reject(id);
         dispatch({ type: 'local', body: { type: 'decision.updated', decision } });
       },
-      setConnector: async (id: string, connected: boolean) => {
-        const connector = await need().setConnector(id, connected);
-        dispatch({ type: 'local', body: { type: 'connector.updated', connector } });
-      },
       updatePolicy: async (patch: Partial<RiskPolicy>) => {
         const policy = await need().updatePolicy(patch);
         dispatch({ type: 'local', body: { type: 'policy.updated', policy } });
+      },
+      wallet: async () => {
+        const res = await need().wallet();
+        dispatch({ type: 'local', body: { type: 'wallet.updated', wallet: res.wallet } });
+        return res;
+      },
+      createDeposit: async (body: CreateDepositBody) => {
+        const deposit = await need().createDeposit(body);
+        dispatch({ type: 'local', body: { type: 'deposit.updated', deposit } });
+        return deposit;
+      },
+      createWithdrawal: async (body: CreateWithdrawalBody) => {
+        const withdrawal = await need().createWithdrawal(body);
+        dispatch({ type: 'local', body: { type: 'withdrawal.updated', withdrawal } });
+        return withdrawal;
+      },
+      payFromBalance: async (planId: PlanId) => {
+        const subscription = await need().payFromBalance(planId);
+        dispatch({ type: 'local', body: { type: 'subscription.updated', subscription } });
       },
     };
   }, [client]);

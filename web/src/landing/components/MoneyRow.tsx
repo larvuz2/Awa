@@ -6,10 +6,10 @@
 
 /**
  * One line of the money log as the app shows it: what happened, where, the signed amount (gains in
- * green, losses in sunset), and whether the amount is verified by a connector or only claimed.
+ * green, losses in sunset), and whether the amount is verified on-chain or only claimed.
  *
  * Verified and claimed look different on purpose: the product's rule is that a claim is never
- * counted as money until a connector or the paper engine confirms it, and the page shows that rule
+ * counted as money until the chain or the paper engine confirms it, and the page shows that rule
  * rather than describing it.
  * @module
  */
@@ -19,7 +19,7 @@ import { BadgeCheck, Clock3, type LucideIcon } from 'lucide-react';
 /** A money-log line the page shows. */
 export interface MoneyEntry {
   label: string;
-  /** Where it happened: a connector, a market, or the agent itself. */
+  /** Where it happened: a venue, the paper market, or the agent itself. */
   source: string;
   /** Signed integer cents. */
   cents: number;

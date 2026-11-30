@@ -28,12 +28,12 @@ interface Step {
 const STEPS: Step[] = [
   {
     title: 'Set your goal and limits',
-    body: 'Tell your agent what you want and what it may never touch. Your reserve, spending caps, and off-limits categories are rules, not suggestions.',
+    body: 'Tell your agent what you want and what it may never touch. Your reserve, spending caps, and the venues it may use are rules, not suggestions.',
     visual: <LimitsVisual />,
   },
   {
     title: 'It researches and brings in help',
-    body: 'Your agent scans markets, listings, and the open web, and spawns specialists — a researcher, an analyst, a builder — when a job needs one.',
+    body: 'Your agent reads markets, savings rates, and the open web, and spawns specialists — a researcher, an analyst, a risk reviewer — when a job needs one.',
     visual: (
       <div className="flex w-full flex-col items-center gap-4 px-5">
         <KineticMark shape="multiply" period={5600} className="w-[58%] text-white" />
@@ -51,7 +51,7 @@ const STEPS: Step[] = [
   },
   {
     title: 'Results compound, verified',
-    body: 'Earnings are counted only when a payment provider or market confirms them. Your agent reinvests what works, within your limits.',
+    body: 'Earnings count only once the chain confirms them, with a transaction anyone can check. Your agent reinvests what works, within your limits.',
     visual: (
       <div className="relative flex w-full flex-col items-center gap-3">
         <KineticMark shape="compound" period={6000} className="w-[62%] text-white" />

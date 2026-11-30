@@ -19,7 +19,7 @@
  */
 import type { z } from 'zod';
 import type { AwaEvent, AwaEventBody } from '../events.ts';
-import type { PlanId, Profile, WorkspaceSnapshot } from '../types.ts';
+import type { Cents, ChainTx, Decision, Deposit, Iso, PlanId, Profile, Strategy, VenueId, Wallet, Withdrawal, WorkspaceSnapshot } from '../types.ts';
 
 /** Where the engine keeps each user's records. */
 export interface Store {
@@ -155,6 +155,33 @@ export interface ToolDef<S extends z.ZodRawShape = z.ZodRawShape> {
 export interface EngineTools {
   snapshot(userId: string): WorkspaceSnapshot;
   emit(userId: string, event: AwaEventBody): void;
+  /**
+   * The venues a live treasury acts through for this user, when the engine has a
+   * {@link VenueGateway}; `undefined` (or absent) where none is configured, which leaves a live
+   * strategy unable to execute.
+   */
+  venueAccess?(userId: string): VenueAccess | undefined;
+}
+
+/**
+ * What the operations need to move a live treasury's capital through its venues: the gateway, a
+ * way to keep each call in flight on the user's books (so {@link EngineApi.idle} waits for it), and
+ * the strategies that have one in flight, which no second entry, exit, or mark may touch until it
+ * settles.
+ */
+export interface VenueAccess {
+  gateway: VenueGateway;
+  /** Keeps a venue call the engine waits for in {@link EngineApi.idle}; it must not reject. */
+  track(work: Promise<void>): void;
+  /** Ids of strategies with an entry or exit in flight. */
+  readonly busy: Set<string>;
+  /**
+   * Strategies to sell back to cash as soon as their call in flight settles (a stop loss or the
+   * daily loss limit reached them mid-entry), with the status and the ledger line to close with.
+   */
+  readonly closing: Map<string, { status: Strategy['status']; description: string }>;
+  /** Told about a venue failure that has no decision to record it on. */
+  onError(error: unknown, context: string): void;
 }
 
 /** The engine's public face: what the control plane's routes and the demo client call. */
@@ -200,4 +227,97 @@ export interface EngineApi {
   busy(userId: string): boolean;
   /** When the agent asked to be woken next, the earliest pending scheduled task, if any. */
   nextWakeAt(userId: string): string | undefined;
+
+  /** Records the agent's on-chain account once custody opened it. */
+  setWallet(userId: string, wallet: Wallet): Promise<void>;
+  /**
+   * Records a deposit's progress (an invoice issued, a payment seen, a conversion running). When it
+   * reaches `credited`, the engine credits `creditedCents` to the treasury as a live, verified
+   * deposit (through {@link EngineApi.deposit}, so the first one takes a paper workspace live), once
+   * per `ref` however often the provider reports it.
+   */
+  trackDeposit(userId: string, deposit: Deposit): Promise<Deposit>;
+  /**
+   * Starts a withdrawal the user asked for. Refused (`invalid`) for anything but a positive amount no
+   * larger than the cash the treasury holds outside strategies (available plus protected), on a
+   * workspace that is not live, or while another withdrawal is pending; the agent can never call
+   * it. Returns the `pending` withdrawal for custody to send.
+   */
+  requestWithdrawal(userId: string, req: { amountCents: Cents; address: string; chain: Withdrawal['chain'] }): Promise<Withdrawal>;
+  /**
+   * Records what custody did with a withdrawal. `sent` writes the verified `withdrawal` ledger
+   * entry with its transaction; `failed` releases the hold and records why.
+   */
+  settleWithdrawal(userId: string, withdrawalId: string, outcome: { status: 'sending' } | { status: 'sent'; tx: ChainTx } | { status: 'failed'; error: string }): Promise<Withdrawal>;
+  /**
+   * Pays a plan's month from the live treasury: one verified `fee` entry of the plan's price,
+   * then the plan is active until `renewsAt`. Refused (`invalid`) when the cash outside strategies
+   * does not cover it. A fee lowers the total but is not a trading result: it never moves the
+   * profit and loss, the high-water mark, the daily loss limit, or the stop loss.
+   */
+  payPlanFromBalance(userId: string, planId: PlanId, renewsAt: Iso): Promise<void>;
+
+  /**
+   * Decisions left `executing` with no venue call in flight in this engine: after a restart, the
+   * entries and retirements whose venue answer was lost. The control plane calls this on startup
+   * (before the first tick), asks the venue what actually happened to each (by its decision id:
+   * the transaction, the amount that moved), and settles each with {@link settleEntry}. Until then
+   * each keeps its amount held and its strategy is neither marked nor sold again.
+   */
+  executingDecisions(userId: string): Promise<Decision[]>;
+  /**
+   * Settles a decision {@link executingDecisions} returned, from what the venue reports: `fill`
+   * writes the ledger exactly as the venue's own answer would have (an allocation's entry, a
+   * retirement's sale) and marks it `executed`; `error` marks it `blocked` with the venue's reason
+   * and releases the hold. Refused (`conflict`) for a decision not executing or whose call is still
+   * in flight here, (`invalid`) for a fill that is not a whole number of cents.
+   */
+  settleEntry(userId: string, decisionId: string, outcome: { fill: Fill } | { error: string }): Promise<Decision>;
+  /**
+   * Live positions that should be cash but still hold capital: a sale a stop or a limit asked for
+   * that failed, or that a restart lost. The next tick asks the venue to sell each again; after a
+   * restart, the control plane first checks with the venue whether the sale already happened and
+   * settles it with {@link settleExit}, so a position is never sold twice.
+   */
+  pendingExits(userId: string): Promise<Strategy[]>;
+  /**
+   * Settles a sale {@link pendingExits} returned: `fill` writes the last change in value and the
+   * `release` of what came back; `error` leaves the position open, reported, for the next tick.
+   * Refused (`conflict`) for a strategy with no such sale, (`invalid`) for a bad fill.
+   */
+  settleExit(userId: string, strategyId: string, outcome: { fill: Fill } | { error: string }): Promise<Strategy>;
+}
+
+/** A fill: what a venue actually did, confirmed on-chain. */
+export interface Fill {
+  /** The dollars that moved: into the position on entry, back to cash on exit. */
+  amountCents: Cents;
+  tx?: ChainTx;
+  at: Iso;
+}
+
+/** A position's value now, read from the chain. */
+export interface Mark {
+  strategyId: string;
+  valueCents: Cents;
+  at: Iso;
+}
+
+/**
+ * Where a live treasury's capital actually goes: the control plane's venues (a USDC vault, a swap
+ * into ETH or BTC), each acting on the user's own on-chain account. The engine calls it only for a
+ * live workspace whose strategy names a venue; paper strategies stay on the paper market.
+ *
+ * Entering and exiting are asynchronous and may fail: the engine marks the decision `executing`,
+ * writes the ledger only from the fill (so the money log records what the chain did, not what was
+ * asked), and marks it `blocked` with the error when the venue refuses. `marks` values every open
+ * position; the engine turns the change in value since the last mark into verified income or loss.
+ * The gateway never sees a model: it is called by the engine after the risk engine and, where
+ * needed, the user said yes.
+ */
+export interface VenueGateway {
+  enter(req: { userId: string; strategyId: string; venue: VenueId; amountCents: Cents; decisionId: string }): Promise<Fill>;
+  /** `amountCents` of `null` exits the whole position. */
+  exit(req: { userId: string; strategyId: string; venue: VenueId; amountCents: Cents | null; reason: string }): Promise<Fill>;
+  marks(userId: string): Promise<Mark[]>;
 }

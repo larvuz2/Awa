@@ -22,14 +22,23 @@
  * same way, is retired by its stop-loss on the settlement that crosses it. At the end of each cycle the market reconciles the rest: one that
  * has run its course may retire with its capital released, and a profitable one sometimes takes
  * profit by releasing part of its stake.
+ * A strategy that names a venue is simulated the way the venue behaves. A yield venue (digital-dollar
+ * savings) accrues interest on every tick at an annual rate between 4% and 6% fixed per strategy,
+ * by the time the engine's clock says has passed, so the demo's clock paces it like the real one;
+ * it never loses and never cycles out. A swap venue (Ether, Bitcoin) settles like any market
+ * strategy: wins and losses in both directions, bounded by its stop.
  * After the settlements, YOLO mode's account-wide stop loss is checked ({@link enforceStopLoss}).
  * When the day's losses reach the policy's daily limit, every active strategy pauses with its
- * capital released, which is what the risk policy promises the user.
+ * capital released, which is what the risk policy promises the user ({@link enforceDailyLoss}).
+ *
+ * A live treasury has no paper strategies: its positions sit in real venues and change value by
+ * their marks ({@link applyMarks}), so this market settles nothing there.
  * @module
  */
-import type { LedgerEntry, Strategy } from '../types.ts';
-import { emit, enforceStopLoss, putStrategy, refreshTreasury, releaseStrategy, snap, writeLedger, type OpsEnv } from './ops.ts';
-import type { Rng } from './rng.ts';
+import { venueById } from '../catalog.ts';
+import type { Cents, LedgerEntry, Strategy } from '../types.ts';
+import { enforceDailyLoss, enforceStopLoss, putStrategy, refreshTreasury, releaseStrategy, snap, writeLedger, type OpsEnv } from './ops.ts';
+import { hashSeed, type Rng } from './rng.ts';
 import { formatUsd } from '../treasury.ts';
 
 /** The chance an active strategy settles on a tick. */
@@ -91,6 +100,34 @@ const LINES: Record<string, { win: string[]; loss: string[] }> = {
   research: { win: ['Report sold from {name}'], loss: ['Data costs for {name}'] },
 };
 
+/**
+ * Writes the interest a paper yield strategy earned since it last accrued, if a whole cent.
+ *
+ * @returns The income entry, or `undefined` when less than a cent has accrued.
+ */
+function accrueYield(env: OpsEnv, st: Strategy): LedgerEntry | undefined {
+  const now = env.now().getTime();
+  const since = Math.min(now, Date.parse(st.accruedThrough ?? st.updatedAt));
+  const { cents, through } = accrual(st, since, now);
+  if (cents < 1) {
+    if (!st.accruedThrough) putStrategy(env, { ...st, accruedThrough: new Date(since).toISOString() });
+    return undefined;
+  }
+  const venue = st.venue ? venueById(st.venue)?.name : undefined;
+  const entry = writeLedger(
+    env,
+    { kind: 'income', amountCents: cents, description: `Interest accrued on ${st.name}${venue ? ` in ${venue}` : ''}`, strategyId: st.id, verified: true },
+    { quiet: true },
+  );
+  putStrategy(env, {
+    ...st,
+    trials: (st.trials ?? 0) + 1,
+    realizedRevenueCents: st.realizedRevenueCents + cents,
+    accruedThrough: new Date(through).toISOString(),
+  });
+  return entry;
+}
+
 /** The kind a losing settlement is written as: spending in businesses, a loss in markets. */
 function lossKind(category: string): 'loss' | 'expense' {
   return category === 'markets' || category === 'prediction' || category === 'yield' ? 'loss' : 'expense';
@@ -115,6 +152,27 @@ export function settlementCents(rng: Rng, st: Strategy, cycle: number = CYCLE): 
   return win ? cents : -cents;
 }
 
+const YEAR_MS = 365 * 86_400_000;
+
+/** The annual rate a paper yield strategy earns: fixed per strategy, between 4% and 6%. */
+export function paperYieldApy(st: Pick<Strategy, 'id'>): number {
+  return 0.04 + 0.02 * (hashSeed(`apy:${st.id}`) / 4_294_967_296);
+}
+
+/**
+ * The interest a paper yield strategy has earned since it last accrued, in whole cents, and the
+ * time it has accrued through once those cents are written (the fraction of a cent left over
+ * stays unaccrued).
+ *
+ * @param since When it last accrued: its `accruedThrough`, or when it became active.
+ */
+export function accrual(st: Pick<Strategy, 'id' | 'allocatedCents'>, since: number, now: number): { cents: Cents; through: number } {
+  const perMs = (st.allocatedCents * paperYieldApy(st)) / YEAR_MS;
+  if (perMs <= 0 || now <= since) return { cents: 0, through: since };
+  const cents = Math.floor(perMs * (now - since));
+  return { cents, through: cents > 0 ? Math.min(now, since + Math.ceil(cents / perMs)) : since };
+}
+
 /**
  * Advances the paper market one step for a user.
  *
@@ -126,8 +184,17 @@ export function tickMarket(env: OpsEnv, rng: Rng, opts: MarketOptions = {}): Tic
   const chance = opts.settleChance ?? SETTLE_CHANCE;
   const cycle = Math.max(1, Math.round(opts.cycle ?? CYCLE));
   const result: TickResult = { entries: [], incomeCents: 0, lossCents: 0, released: [], retired: [], paused: [] };
-  const active = snap(env).strategies.filter((s) => s.status === 'active' && s.allocatedCents > 0);
+  const paper = snap(env).treasury.mode === 'paper';
+  const active = paper ? snap(env).strategies.filter((s) => s.status === 'active' && s.allocatedCents > 0) : [];
   for (const st0 of active) {
+    if (st0.venue && venueById(st0.venue)?.kind === 'yield') {
+      const entry = accrueYield(env, st0);
+      if (entry) {
+        result.entries.push(entry);
+        result.incomeCents += entry.amountCents;
+      }
+      continue;
+    }
     if (!rng.chance(chance)) continue;
     const amount = settlementCents(rng, st0, cycle);
     const win = amount > 0;
@@ -164,39 +231,15 @@ export function tickMarket(env: OpsEnv, rng: Rng, opts: MarketOptions = {}): Tic
       result.retired.push(st.id);
     } else if (net > 0 && rng.chance(0.35)) {
       const share = Math.round(st.allocatedCents * rng.range(0.25, 0.5));
-      st = releaseStrategy(env, st, 'active', `Took profit: released part of ${st.name}`, undefined, share);
+      st = releaseStrategy(env, st, 'active', `Took profit: released part of ${st.name}`, { amountCents: share });
       result.released.push(st.id);
     }
   }
 
   const s = snap(env);
   if (result.entries.length > 0) {
-    const t = refreshTreasury(env, true);
-    if (t.todayPnlCents <= -s.policy.dailyLossLimitCents) {
-      for (const st of snap(env).strategies.filter((x) => x.status === 'active')) {
-        releaseStrategy(env, st, 'paused', `Daily loss limit: paused ${st.name}`);
-        result.paused.push(st.id);
-      }
-      if (result.paused.length > 0) {
-        const at = env.now().toISOString();
-        emit(env, {
-          type: 'decision.updated',
-          decision: {
-            id: env.id('dec'),
-            at,
-            kind: 'rebalance',
-            title: `Daily loss limit reached: paused ${result.paused.length} strateg${result.paused.length === 1 ? 'y' : 'ies'}`,
-            rationale: `Today's realized result is ${formatUsd(t.todayPnlCents)}, at or past your ${formatUsd(s.policy.dailyLossLimitCents)} daily limit. Capital went back to available cash.`,
-            status: 'executed',
-            confidence: 1,
-            checks: [{ name: 'Daily loss limit', passed: false, detail: `${formatUsd(t.todayPnlCents)} today` }],
-            requiresApproval: false,
-            resolvedAt: at,
-          },
-        });
-        refreshTreasury(env);
-      }
-    }
+    refreshTreasury(env, true);
+    result.paused.push(...enforceDailyLoss(env));
     result.stopLoss = enforceStopLoss(env);
   } else {
     const last = s.equity[s.equity.length - 1];

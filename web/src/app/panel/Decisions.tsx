@@ -23,7 +23,7 @@ type HistoryFilter = 'all' | 'executed' | 'declined' | 'blocked';
 
 const FILTERS: { id: HistoryFilter; label: string; test: (d: Decision) => boolean }[] = [
   { id: 'all', label: 'All', test: () => true },
-  { id: 'executed', label: 'Executed', test: (d) => d.status === 'executed' || d.status === 'approved' },
+  { id: 'executed', label: 'Executed', test: (d) => d.status === 'executed' || d.status === 'approved' || d.status === 'executing' },
   { id: 'declined', label: 'Declined', test: (d) => d.status === 'rejected' },
   { id: 'blocked', label: 'Blocked', test: (d) => d.status === 'blocked' },
 ];

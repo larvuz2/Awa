@@ -5,8 +5,12 @@
  */
 
 /**
- * Billing through Stripe: plans, deposits into the treasury, the customer portal, and the webhook
+ * Billing through Stripe: plan subscriptions paid by card, the customer portal, and the webhook
  * that tells the engine what was paid.
+ *
+ * Stripe bills subscriptions only. Money for the agent to work with is digital dollars, which come
+ * in through the crypto rails (`crypto/rails.ts`) as USDC on Base, never through Stripe; a plan can
+ * also be paid from that balance there (`POST /v1/billing/pay-from-balance`).
  *
  * **Plans.** A plan's price is found by its lookup key (`priceLookupKey`, `awa_pro_monthly`), never
  * by an id in code or configuration. When no active price has the key, or the one that has it no
@@ -14,22 +18,13 @@
  * (`transfer_lookup_key`, so the newest price takes it over). A fresh Stripe account therefore works
  * with no dashboard setup, and a price changed in `catalog.json` reaches Stripe on the next checkout.
  *
- * **Deposits.** A deposit is a one-time Checkout Session in payment mode for the amount the user
- * typed, with `metadata.kind = 'deposit'`. Payment methods are not named in the session: Stripe
- * offers whatever the operator turned on in the dashboard's payment method settings (cards, wallets,
- * Link, bank debits, and so on). Turning on "Crypto" there makes stablecoin (digital-dollar)
- * payments available to depositors with no change to this code; Stripe settles them in USD like any
- * other method. Only a plan that allows live capital may deposit real money.
- *
  * **Webhook.** Stripe's signature is checked against the raw request body before anything is read
- * from it. Money is credited from what Stripe reports it collected (`amount_total`), never from the
- * amount the browser asked for, and only once it is `paid` (a delayed method completes later as
- * `checkout.session.async_payment_succeeded`). Every handler is idempotent: the engine's deposit is
- * keyed by the Checkout Session's id and an invoice is recorded once by its id, so an event Stripe
- * delivers twice changes nothing the second time.
+ * from it. Every handler is idempotent: a subscription's state is set, not added to, and an invoice
+ * is recorded once by its id, so an event Stripe delivers twice changes nothing the second time. A
+ * one-time payment session credits nothing: no money reaches the treasury through Stripe.
  *
  * Without `STRIPE_SECRET_KEY` the snapshot still lists the plans, with `checkoutEnabled: false`, and
- * every checkout, deposit, and portal request answers 501, which the site's demo shows as "checkout
+ * every checkout and portal request answers 501, which the site's demo shows as "checkout
  * is not configured".
  * @module
  */
@@ -47,12 +42,6 @@ import {
 } from '@awa/core';
 import { HttpError } from './errors.ts';
 import type { ControlStore } from './stores/types.ts';
-
-/** The smallest deposit, in cents. */
-export const MIN_DEPOSIT_CENTS = 1_000;
-
-/** The largest deposit one Checkout Session takes, in cents (Stripe's own ceiling is just under $1M). */
-export const MAX_DEPOSIT_CENTS = 9_999_999;
 
 /** What the billing service is built from. */
 export interface BillingOptions {
@@ -73,7 +62,7 @@ export interface BillingUser {
   subscription: Subscription;
 }
 
-/** Plans, checkout, deposits, the portal, and the webhook. */
+/** Plans, checkout, the portal, and the webhook. */
 export class Billing {
   private readonly prices = new Map<PlanId, string>();
 
@@ -123,45 +112,6 @@ export class Billing {
       allow_promotion_codes: true,
       metadata: { userId: user.id, kind: 'subscription', planId },
       subscription_data: { metadata: { userId: user.id, planId } },
-      success_url: this.returnUrl('success'),
-      cancel_url: this.returnUrl('canceled'),
-    });
-    if (!session.url) throw new HttpError(502, 'Stripe did not return a checkout address.');
-    return { url: session.url };
-  }
-
-  /**
-   * Starts a deposit into the treasury.
-   *
-   * @param amountCents What the user wants to put in.
-   * @throws {HttpError} 501 without Stripe; 400 for an amount out of range; 403 on a plan without
-   *   live capital.
-   */
-  async deposit(user: BillingUser, amountCents: number): Promise<RedirectResponse> {
-    const stripe = this.require();
-    if (!Number.isSafeInteger(amountCents) || amountCents < MIN_DEPOSIT_CENTS || amountCents > MAX_DEPOSIT_CENTS) {
-      throw new HttpError(400, `Deposits are between $${MIN_DEPOSIT_CENTS / 100} and $${Math.floor(MAX_DEPOSIT_CENTS / 100).toLocaleString('en-US')}.`);
-    }
-    if (!planById(user.profile.planId).live) throw new HttpError(403, 'Deposits of real money need a plan with live capital.');
-    const customer = await this.customer(user);
-    const metadata = { userId: user.id, kind: 'deposit', amountCents: String(amountCents) };
-    // No `payment_method_types`: Stripe shows the methods enabled in the dashboard (see the module docblock).
-    const session = await stripe.checkout.sessions.create({
-      mode: 'payment',
-      customer,
-      client_reference_id: user.id,
-      line_items: [
-        {
-          quantity: 1,
-          price_data: {
-            currency: 'usd',
-            unit_amount: amountCents,
-            product_data: { name: `${CATALOG.brand} treasury deposit`, description: 'Funds your agent may put to work within your limits.' },
-          },
-        },
-      ],
-      metadata,
-      payment_intent_data: { metadata, description: `${CATALOG.brand} treasury deposit` },
       success_url: this.returnUrl('success'),
       cancel_url: this.returnUrl('canceled'),
     });
@@ -225,7 +175,7 @@ export class Billing {
     }
   }
 
-  /** A Checkout Session finished: credit a paid deposit, or record a new subscription. */
+  /** A Checkout Session finished: record a new subscription. */
   private async completed(session: Stripe.Checkout.Session): Promise<void> {
     const userId = session.metadata?.userId ?? session.client_reference_id ?? null;
     if (!userId) {
@@ -234,25 +184,6 @@ export class Billing {
     }
     const customer = idOf(session.customer);
     if (customer) await this.opts.store.setStripeCustomer(userId, customer);
-
-    if (session.mode === 'payment' && session.metadata?.kind === 'deposit') {
-      if (session.payment_status !== 'paid') return;
-      const amount = session.amount_total;
-      if (session.currency !== 'usd' || amount === null || !Number.isSafeInteger(amount) || amount <= 0) {
-        this.opts.log.warn(`billing: deposit session ${session.id} has no usable USD amount; ignored`);
-        return;
-      }
-      await this.opts.engine.deposit(userId, amount, session.id, { live: true });
-      await this.opts.store.recordInvoice(userId, {
-        id: session.id,
-        at: new Date(session.created * 1000).toISOString(),
-        description: 'Treasury deposit',
-        amountCents: amount,
-        status: 'paid',
-      });
-      this.opts.log.info(`billing: deposit of ${amount} cents credited (${session.id})`);
-      return;
-    }
 
     if (session.mode === 'subscription' && this.opts.stripe) {
       const id = idOf(session.subscription);

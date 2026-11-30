@@ -11,7 +11,7 @@
  * section promises nothing the software does not do.
  * @module
  */
-import { ArrowDownToLine, ArrowRight, BadgeCheck, Ban, Gauge, Pause, ScrollText, Shield, ShieldCheck, Sparkles, UserCheck, type LucideIcon } from 'lucide-react';
+import { ArrowDownToLine, ArrowRight, BadgeCheck, Ban, Gauge, Pause, ScrollText, Shield, ShieldCheck, Sparkles, UserCheck, Wallet, type LucideIcon } from 'lucide-react';
 import { SectionHeader } from '../components/SectionHeader.tsx';
 
 const FLOW: { icon: LucideIcon; title: string; body: string }[] = [
@@ -25,11 +25,11 @@ const CONTROLS: { icon: LucideIcon; title: string; body: string }[] = [
   { icon: Shield, title: 'Protected reserve', body: 'A share of your money the agent can never spend.' },
   { icon: Gauge, title: 'Spending limits', body: 'Caps per strategy, per day, and on compute.' },
   { icon: UserCheck, title: 'Approvals for real money', body: 'Live money moves only after you say yes, unless you turn on YOLO mode with a stop loss.' },
-  { icon: BadgeCheck, title: 'Verified, not claimed', body: 'Only amounts a provider confirmed count as earned.' },
-  { icon: Ban, title: 'Off-limits categories', body: 'Block anything you don’t want it to touch.' },
-  { icon: ScrollText, title: 'Permanent record', body: 'Nothing in the money log is ever edited or deleted.' },
+  { icon: BadgeCheck, title: 'Verified, not claimed', body: 'Only amounts confirmed on-chain count as earned.' },
+  { icon: Ban, title: 'Venues you allow', body: 'Turn off any venue and no move can go there.' },
+  { icon: Wallet, title: 'Your own account', body: 'Your money sits in your agent’s own account on Base, never pooled. Check it on a block explorer.' },
   { icon: Pause, title: 'Pause anytime', body: 'Stop your agent whenever you want, and resume later.' },
-  { icon: ArrowDownToLine, title: 'Withdraw anytime', body: 'Move your money back to your bank when you ask.' },
+  { icon: ArrowDownToLine, title: 'Withdraw anytime', body: 'Send it to your own address as USDC on Base, whenever you ask.' },
 ];
 
 /**

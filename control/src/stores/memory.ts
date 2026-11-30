@@ -19,7 +19,7 @@
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
-import { MemoryStore, type AwaEvent, type Invoice, type WorkspaceSnapshot } from '@awa/core';
+import { MemoryStore, type AwaEvent, type ChainId, type Invoice, type WorkspaceSnapshot } from '@awa/core';
 import { isSnapshot } from './guards.ts';
 import type { AgentSession, ControlStore, TaskKind } from './types.ts';
 
@@ -49,6 +49,8 @@ const fileSchema = z.object({
   ),
   customers: z.record(z.string(), z.string()),
   tasks: z.record(z.string(), z.number()),
+  cursors: z.record(z.string(), z.number().int()).default({}),
+  operations: z.record(z.string(), z.string()).default({}),
 });
 
 /** The control records, as the file and the maps hold them. */
@@ -82,7 +84,7 @@ export class MemoryControlStore implements ControlStore {
    * @throws When the file exists but is not a store's file, rather than overwrite it.
    */
   static async open(file?: string): Promise<MemoryControlStore> {
-    const empty: Records = { sessions: {}, invoices: {}, customers: {}, tasks: {} };
+    const empty: Records = { sessions: {}, invoices: {}, customers: {}, tasks: {}, cursors: {}, operations: {} };
     if (!file) return new MemoryControlStore(undefined, [], empty);
     let text: string;
     try {
@@ -97,6 +99,8 @@ export class MemoryControlStore implements ControlStore {
       invoices: parsed.invoices,
       customers: parsed.customers,
       tasks: parsed.tasks,
+      cursors: parsed.cursors,
+      operations: parsed.operations,
     });
   }
 
@@ -166,6 +170,26 @@ export class MemoryControlStore implements ControlStore {
     this.records.tasks[key] = now.getTime();
     this.schedule();
     return true;
+  }
+
+  async getChainCursor(chain: ChainId): Promise<number | null> {
+    return this.records.cursors[chain] ?? null;
+  }
+
+  async setChainCursor(chain: ChainId, block: number): Promise<void> {
+    this.records.cursors[chain] = block;
+    this.schedule();
+  }
+
+  async getVenueOperation(userId: string, key: string): Promise<string | null> {
+    return this.records.operations[`${userId}:${key}`] ?? null;
+  }
+
+  async setVenueOperation(userId: string, key: string, operation: string): Promise<void> {
+    this.records.operations[`${userId}:${key}`] = operation;
+    this.schedule();
+    // The journal is what a restart reads back, so it is on disk before the send goes on.
+    await this.flush();
   }
 
   async flush(): Promise<void> {

@@ -6,7 +6,8 @@
 
 /**
  * What the control plane keeps beyond the engine's {@link Store}: the users it knows, each user's
- * Agent SDK session, billing records, and the scheduler's clock.
+ * Agent SDK session, billing records, the scheduler's clock, how far the deposit watcher has
+ * read each chain, and the journal of operations custody accepted.
  *
  * The engine needs only its `Store`; everything here is the control plane's own bookkeeping, kept
  * by the same backend so that one Supabase project (or one memory map) holds a user's whole
@@ -14,7 +15,7 @@
  * @module
  */
 import type { SessionStore } from '@anthropic-ai/claude-agent-sdk';
-import type { Invoice, Store } from '@awa/core';
+import type { ChainId, Invoice, Store } from '@awa/core';
 
 /** The principal agent's Agent SDK session for a user. */
 export interface AgentSession {
@@ -67,6 +68,24 @@ export interface ControlStore extends Store {
    *   another instance claimed it first.
    */
   claimTask(userId: string, kind: TaskKind, intervalMs: number, now: Date): Promise<boolean>;
+
+  /**
+   * The last block the deposit watcher finished scanning on a chain.
+   *
+   * @returns The block number, or `null` before the first scan.
+   */
+  getChainCursor(chain: ChainId): Promise<number | null>;
+  setChainCursor(chain: ChainId, block: number): Promise<void>;
+
+  /**
+   * The operation custody accepted for a venue call or a withdrawal, by the call's idempotency key:
+   * what a restart picks up again instead of sending anything twice.
+   *
+   * @returns The operation's id, or `null` when none was journaled under the key.
+   */
+  getVenueOperation(userId: string, key: string): Promise<string | null>;
+  /** Journals an accepted operation; written before the send's confirmation is awaited. */
+  setVenueOperation(userId: string, key: string, operation: string): Promise<void>;
 
   /** Writes anything buffered; called before shutdown. */
   flush(): Promise<void>;

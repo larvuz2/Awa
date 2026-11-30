@@ -17,7 +17,7 @@
  * @module
  */
 import { formatUsd, type AgentState } from '@awa/core';
-import { Cpu, Landmark, Megaphone, ShoppingBag, Target, TrendingUp, Wrench } from 'lucide-react';
+import { ArrowLeftRight, Cpu, PiggyBank, TrendingDown, TrendingUp } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { AgentMotion, STATE_LABEL } from '../../motion/index.ts';
 import { useInView, useReducedMotion, useTweened } from '../hooks.ts';
@@ -29,20 +29,20 @@ const START_CENTS = 100_000;
 
 /** The money log as the card opens, newest first. */
 const OPENING: MoneyEntry[] = [
-  { label: 'Budget template sold', source: 'Gumroad', cents: 1_200, status: 'verified', icon: ShoppingBag },
+  { label: 'Savings interest', source: 'Digital-dollar savings', cents: 142, status: 'verified', icon: PiggyBank },
   { label: 'Research run · Market Scout', source: 'Agent compute', cents: -42, status: 'verified', icon: Cpu },
-  { label: 'Fed holds rates · settled', source: 'Prediction market', cents: 840, status: 'verified', icon: Target },
-  { label: 'Pin promotion test', source: 'Ads', cents: -600, status: 'verified', icon: Megaphone },
+  { label: 'ETH swap closed', source: 'Ether · Base', cents: 1_240, status: 'verified', icon: ArrowLeftRight },
+  { label: 'BTC swap closed', source: 'Bitcoin · Base', cents: -312, status: 'verified', icon: TrendingDown },
 ];
 
 /** The lines that arrive while the visitor watches, in order. */
 const SCRIPT: MoneyEntry[] = [
-  { label: 'Wedding planner sold', source: 'Gumroad', cents: 1_400, status: 'verified', icon: ShoppingBag },
-  { label: 'Spreadsheet cleanup delivered', source: 'Freelance', cents: 1_200, status: 'claimed', icon: Wrench },
-  { label: 'Index fund rebalance', source: 'Brokerage', cents: -312, status: 'verified', icon: Landmark },
-  { label: 'Client paid for cleanup', source: 'Freelance', cents: 1_200, status: 'verified', icon: Wrench },
+  { label: 'Savings interest', source: 'Digital-dollar savings', cents: 96, status: 'verified', icon: PiggyBank },
+  { label: 'ETH position up', source: 'Ether · not sold yet', cents: 640, status: 'claimed', icon: TrendingUp },
+  { label: 'ETH swap closed', source: 'Ether · Base', cents: 640, status: 'verified', icon: ArrowLeftRight },
   { label: 'Pricing check · Analyst', source: 'Agent compute', cents: -18, status: 'verified', icon: Cpu },
-  { label: 'Template bundle sold', source: 'Gumroad', cents: 900, status: 'verified', icon: ShoppingBag },
+  { label: 'BTC swap closed', source: 'Bitcoin · Base', cents: 880, status: 'verified', icon: ArrowLeftRight },
+  { label: 'Vault interest', source: 'Digital-dollar savings', cents: 118, status: 'verified', icon: PiggyBank },
 ];
 
 /** The net worth the week started from, then the days since, in cents. */

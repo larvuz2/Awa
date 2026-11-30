@@ -5,89 +5,77 @@
  */
 
 /**
- * The Settings tab: YOLO mode first ({@link YoloMode}), then the outside services the agent may act
- * through, grouped by family, each with what it may do there and a switch, and last the risk
- * policy, the limits the risk engine holds the agent to whatever it proposes.
+ * The Settings tab: YOLO mode first ({@link YoloMode}), then where the agent works, the venues the
+ * platform runs for every account, each with an Allow switch, and last the risk policy, the
+ * limits the risk engine holds the agent to whatever it proposes.
  *
- * It reads `connectors` and `policy` from the snapshot and writes through `setConnector` and
- * `updatePolicy`. The policy is edited as a draft and saved as one patch of what changed, so a
- * slider dragged across its range sends one request, not dozens; amounts are typed as dollars and
- * converted with `parseUsd`, which refuses anything that is not money. A policy changed elsewhere
- * (the agent's "be more conservative") refreshes the draft unless the user has started editing it.
+ * There is nothing to connect. A venue's switch is the risk policy's `blockedCategories` for the
+ * venue's category, written through `updatePolicy`, so the risk engine refuses any move into a
+ * venue the user turned off; venues that share a category (Ether and Bitcoin are both markets)
+ * share the switch, and say so. The policy is edited as a draft and saved as one patch of what
+ * changed, so a slider dragged across its range sends one request, not dozens; amounts are typed
+ * as dollars and converted with `parseUsd`, which refuses anything that is not money. A policy
+ * changed elsewhere (the agent's "be more conservative") refreshes the draft unless the user has
+ * started editing it.
  * @module
  */
-import { formatUsd, parseUsd, type Connector, type ConnectorCategory, type RiskPolicy } from '@awa/core';
-import {
-  Briefcase,
-  ChartCandlestick,
-  ChartLine,
-  CodeXml,
-  CreditCard,
-  Database,
-  Globe,
-  Landmark,
-  Plug,
-  ShieldCheck,
-  ShoppingBag,
-  Store,
-  Target,
-  Wallet,
-  type LucideIcon,
-} from 'lucide-react';
+import { CATALOG, formatUsd, parseUsd, type RiskPolicy, type Venue } from '@awa/core';
+import { PiggyBank, ShieldCheck, Target, type LucideIcon } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { percent } from '../../lib/format.ts';
+import { CoinIcon } from '../../shared/CoinIcon.tsx';
 import { useApp } from '../state.tsx';
 import { messageOf, useToast } from '../Toasts.tsx';
 import { Button, Card, Chip, SectionTitle, Switch } from '../ui.tsx';
 import { YoloMode } from './YoloMode.tsx';
 
-/** How each family of connector is headed. */
-const CATEGORY: Record<ConnectorCategory, { label: string; icon: LucideIcon }> = {
-  payments: { label: 'Payments', icon: CreditCard },
-  markets: { label: 'Markets', icon: ChartCandlestick },
-  commerce: { label: 'Commerce', icon: Store },
-  work: { label: 'Work', icon: Briefcase },
-  data: { label: 'Data', icon: Database },
-  wallet: { label: 'Wallet', icon: Wallet },
-};
+/** The icon of each kind of venue that is not a coin of its own. */
+const KIND_ICON: Partial<Record<Venue['kind'], LucideIcon>> = { yield: PiggyBank, prediction: Target };
 
-/** A connector's own icon, where the catalog's id is one the app knows; otherwise its family's. */
-const ICON: Record<string, LucideIcon> = {
-  stripe: CreditCard,
-  bank: Landmark,
-  wallet: Wallet,
-  exchange: ChartCandlestick,
-  brokerage: ChartLine,
-  prediction: Target,
-  shopify: Store,
-  gumroad: ShoppingBag,
-  upwork: Briefcase,
-  github: CodeXml,
-  'market-data': Database,
-  web: Globe,
-};
-
-const ORDER: ConnectorCategory[] = ['payments', 'markets', 'commerce', 'work', 'data', 'wallet'];
+/** The coin a swap venue trades, read from its id (`swap-eth` trades ETH). */
+function swapAsset(v: Venue): string | null {
+  return v.kind === 'swap' && v.id.startsWith('swap-') ? v.id.slice(5).toUpperCase() : null;
+}
 
 /**
- * Renders one connector with its switch.
+ * Renders a venue's icon: the coin it trades, or its kind's glyph.
+ *
+ * @returns A rounded tile.
+ */
+function VenueIcon({ venue, on }: { venue: Venue; on: boolean }) {
+  const coin = swapAsset(venue);
+  if (coin) return <CoinIcon asset={coin} className={`size-9 shrink-0 transition ${on ? '' : 'opacity-45 grayscale'}`} />;
+  const Icon = KIND_ICON[venue.kind] ?? Target;
+  return (
+    <span className={`grid size-9 shrink-0 place-items-center rounded-xl ring-1 ring-inset ${on ? 'bg-gain/10 text-gain ring-gain/25' : 'bg-surface-2 text-mist/45 ring-line'}`}>
+      <Icon className="size-4" aria-hidden />
+    </span>
+  );
+}
+
+/**
+ * Renders one venue with its Allow switch.
  *
  * @returns A row.
  */
-function ConnectorRow({ connector: c }: { connector: Connector }) {
-  const { ws } = useApp();
+function VenueRow({ venue: v }: { venue: Venue }) {
+  const { snapshot, ws } = useApp();
   const toast = useToast();
   const [busy, setBusy] = useState(false);
-  const on = c.status === 'connected';
-  const Icon = ICON[c.id] ?? CATEGORY[c.category]?.icon ?? Plug;
+  const blocked = snapshot.policy.blockedCategories;
+  const on = !blocked.includes(String(v.category));
+  const siblings = CATALOG.venues.filter((x) => x.id !== v.id && x.category === v.category);
 
   const toggle = async (next: boolean) => {
     setBusy(true);
+    const category = String(v.category);
+    const blockedCategories = next ? blocked.filter((c) => c !== category) : [...blocked.filter((c) => c !== category), category];
     try {
-      await ws.setConnector(c.id, next);
-      toast({ tone: 'success', title: next ? `${c.name} connected` : `${c.name} disconnected`, body: next ? `Your agent may now ${c.scopes.join(', ')}.` : undefined });
+      await ws.updatePolicy({ blockedCategories });
+      const names = [v, ...siblings].map((x) => x.name).join(' and ');
+      toast({ tone: 'success', title: next ? `${names} allowed` : `${names} turned off`, body: next ? 'Your agent may propose moves here, within your limits.' : 'The risk engine blocks any move here, whatever the agent proposes.' });
     } catch (err) {
-      toast({ tone: 'error', title: `Could not change ${c.name}`, body: messageOf(err) });
+      toast({ tone: 'error', title: `Could not change ${v.name}`, body: messageOf(err) });
     } finally {
       setBusy(false);
     }
@@ -95,25 +83,17 @@ function ConnectorRow({ connector: c }: { connector: Connector }) {
 
   return (
     <li className="flex items-start gap-3 py-3">
-      <span className={`grid size-9 shrink-0 place-items-center rounded-xl ring-1 ring-inset ${on ? 'bg-gain/10 text-gain ring-gain/25' : 'bg-surface-2 text-mist/50 ring-line'}`}>
-        <Icon className="size-4" aria-hidden />
-      </span>
+      <VenueIcon venue={v} on={on} />
       <div className="min-w-0 flex-1">
         <div className="flex items-center gap-2">
-          <p className="truncate text-[13px] font-medium text-mist">{c.name}</p>
-          {c.status === 'soon' ? <Chip>Soon</Chip> : on ? <Chip tone="gain">Connected</Chip> : null}
+          <p className="truncate text-[13px] font-medium text-mist">{v.name}</p>
+          {v.status === 'live' ? <Chip tone="gain">Live</Chip> : <Chip>Soon</Chip>}
         </div>
-        <p className="mt-0.5 text-[12px] leading-snug text-mist/50">{c.description}</p>
-        <div className="mt-1.5 flex flex-wrap gap-1">
-          {c.scopes.map((s) => (
-            <span key={s} className="rounded-md bg-surface-2 px-1.5 py-0.5 text-[10.5px] text-mist/45">
-              {s}
-            </span>
-          ))}
-        </div>
+        <p className="mt-0.5 text-[12px] leading-snug text-mist/50">{v.description}</p>
+        {siblings.length ? <p className="mt-1 text-[11px] text-mist/35">One switch with {siblings.map((x) => x.name).join(' and ')}.</p> : null}
       </div>
       <div className="pt-1">
-        <Switch checked={on} onChange={(v) => void toggle(v)} disabled={busy || c.status === 'soon'} label={`${on ? 'Disconnect' : 'Connect'} ${c.name}`} />
+        <Switch checked={on} onChange={(next) => void toggle(next)} disabled={busy} label={`${on ? 'Turn off' : 'Allow'} ${v.name}`} />
       </div>
     </li>
   );
@@ -293,33 +273,30 @@ export function PolicyEditor() {
 /**
  * Renders the Settings tab.
  *
- * @returns YOLO mode, the connectors by family, then the risk policy.
+ * @returns YOLO mode, the venues, then the risk policy.
  */
-export function Connectors() {
+export function Settings() {
   const { snapshot } = useApp();
-  const connected = snapshot.connectors.filter((c) => c.status === 'connected').length;
+  const live = snapshot.treasury.mode === 'live';
   return (
     <div className="space-y-6">
       <section aria-label="YOLO mode">
         <YoloMode />
       </section>
-      <p className="text-[12.5px] leading-relaxed text-mist/50">
-        {connected} of {snapshot.connectors.length} connected. Your agent acts only through what you connect, and only within the scopes listed.
-      </p>
-      {ORDER.map((cat) => {
-        const list = snapshot.connectors.filter((c) => c.category === cat);
-        if (!list.length) return null;
-        return (
-          <section key={cat} aria-label={CATEGORY[cat].label}>
-            <SectionTitle>{CATEGORY[cat].label}</SectionTitle>
-            <ul className="mt-1 divide-y divide-line/70">
-              {list.map((c) => (
-                <ConnectorRow key={c.id} connector={c} />
-              ))}
-            </ul>
-          </section>
-        );
-      })}
+      <section aria-labelledby="venues-title">
+        <SectionTitle>
+          <span id="venues-title">Where your agent works</span>
+        </SectionTitle>
+        <p className="mt-2 text-[12.5px] leading-relaxed text-mist/50">
+          AWA runs these for every account, so there is nothing to connect. Your money stays in your agent’s own account and moves only into what you allow, within your limits.
+          {live ? '' : ' With paper money, the agent practices on a simulated market first.'}
+        </p>
+        <ul className="mt-1 divide-y divide-line/70">
+          {CATALOG.venues.map((v) => (
+            <VenueRow key={v.id} venue={v} />
+          ))}
+        </ul>
+      </section>
       <section aria-label="Risk policy">
         <PolicyEditor />
       </section>

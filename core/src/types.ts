@@ -61,10 +61,21 @@ export interface Treasury {
   deployedCents: Cents;
   /** Cash the risk policy keeps out of reach of any strategy. */
   protectedCents: Cents;
-  /** Everything: available + deployed + protected. */
+  /** Everything: available + deployed + protected, plus {@link heldCents} while anything is in flight. */
   totalCents: Cents;
+  /**
+   * Cash still in the account but already spoken for: withdrawals custody has not sent yet and
+   * entries into a venue the chain has not filled yet. Counted out of available (and, as far as
+   * it reaches, out of protected), never out of the total. Absent when nothing is held.
+   */
+  heldCents?: Cents;
   /** Realized income less realized losses and expenses, all time. */
   netPnlCents: Cents;
+  /**
+   * Fees paid to AWA from the balance (`fee` entries), all time, as a positive amount: the total is
+   * contributed + net PnL − fees. Absent when none were paid.
+   */
+  feesPaidCents?: Cents;
   /** The same, since midnight UTC. */
   todayPnlCents: Cents;
   /** Inference and compute spent by the agent this billing period. */
@@ -83,6 +94,7 @@ export type LedgerKind =
   | 'loss'
   | 'expense'
   | 'compute'
+  | 'fee'
   | 'allocation'
   | 'release';
 
@@ -90,7 +102,9 @@ export type LedgerKind =
  * One immutable line of the money log.
  *
  * `allocation` and `release` move cash between available and deployed and do not change the total;
- * every other kind changes the total by `amountCents`.
+ * every other kind changes the total by `amountCents`. A `fee` is what the user pays AWA from the
+ * balance (a plan's month): it lowers the total but is not a trading result, so it never counts in
+ * the profit and loss, the high-water mark, the daily loss limit, or the stop loss.
  */
 export interface LedgerEntry {
   id: string;
@@ -109,6 +123,8 @@ export interface LedgerEntry {
    * fold only its live entries, so paper results never count as real money.
    */
   mode?: TreasuryMode;
+  /** The on-chain transaction that confirmed it, where one did. */
+  tx?: ChainTx;
 }
 
 /** A broad family of strategy; open-ended, the agent may name new ones. */
@@ -147,8 +163,18 @@ export interface Strategy {
   probabilityOfSuccess: number;
   realizedRevenueCents: Cents;
   realizedExpensesCents: Cents;
+  /**
+   * Where the capital goes when the treasury is live: a venue of the catalog (`usdc-yield`,
+   * `swap-eth`, …). Absent means the paper market, which is where every paper strategy runs.
+   */
+  venue?: VenueId;
   /** Settlements the paper market or a connector has confirmed, the evidence behind its numbers. */
   trials?: number;
+  /**
+   * For a paper strategy on a yield venue: the time through which the paper market has written its
+   * interest, so interest too small for a whole cent carries to the next tick instead of being lost.
+   */
+  accruedThrough?: Iso;
   /**
    * The capital `expectedReturnCents` and `maxLossCents` are stated for: its first allocation.
    * Results scale with `allocatedCents / baseCents`, so adding to a strategy adds to its stakes.
@@ -167,6 +193,7 @@ export type DecisionStatus =
   | 'awaiting_approval'
   | 'approved'
   | 'rejected'
+  | 'executing'
   | 'executed'
   | 'blocked';
 
@@ -305,6 +332,12 @@ export interface WorkspaceSnapshot {
   messages: Message[];
   policy: RiskPolicy;
   subscription: Subscription;
+  /** The agent's own on-chain account, once the control plane opened one. */
+  wallet?: Wallet;
+  /** Money coming in, newest first, from the address or invoice it was sent to until it is credited. */
+  deposits?: Deposit[];
+  /** Money going out to the user, newest first. */
+  withdrawals?: Withdrawal[];
   /** The `seq` of the last event applied, which a client passes back to resume the stream. */
   seq?: number;
 }
@@ -381,4 +414,97 @@ export interface BillingSnapshot {
   invoices: Invoice[];
   /** Whether checkout is configured on this deployment (Stripe keys present). */
   checkoutEnabled: boolean;
+}
+
+// Crypto rails ------------------------------------------------------------------------------------
+//
+// AWA's real money is digital dollars: USDC on Base, one USDC to the dollar, so every amount stays
+// in integer cents. Each user's agent has an account of its own on Base (`Wallet`), opened by the
+// control plane through its custody provider. Money comes in as any coin the deposit provider
+// accepts and is settled to that account as USDC (`Deposit`); it goes out as USDC to an address the
+// user names (`Withdrawal`). In between, the agent works through venues the platform runs for every
+// user (`Venue`): nothing for the user to connect.
+
+/** A blockchain AWA settles on. */
+export type ChainId = 'base' | 'base-sepolia';
+
+/** An on-chain transaction, as proof of a movement. */
+export interface ChainTx {
+  chain: ChainId;
+  hash: string;
+  /** A block explorer page for it. */
+  url: string;
+}
+
+/** The agent's on-chain account. */
+export interface Wallet {
+  chain: ChainId;
+  /** Its address, where USDC and ETH on Base can be sent directly. */
+  address: string;
+  /** Who keeps the keys: the custody provider's name, for the interface's fine print. */
+  custody: string;
+  createdAt: Iso;
+}
+
+/** A coin a user may fund their agent with. */
+export type DepositAsset = 'USDC' | 'USDT' | 'ETH' | 'BTC' | 'SOL' | (string & {});
+
+/** Where a deposit is between the user's intent and the credit. */
+export type DepositStatus = 'awaiting_payment' | 'confirming' | 'converting' | 'credited' | 'expired' | 'failed';
+
+/** Money coming in. */
+export interface Deposit {
+  id: string;
+  at: Iso;
+  /** What the user pays with. */
+  asset: DepositAsset;
+  /** How they pay: straight to the wallet's address, or through the provider's hosted invoice. */
+  method: 'direct' | 'invoice';
+  status: DepositStatus;
+  /** What the user asked to add, in dollars; the credit is what actually settled. */
+  requestedCents?: Cents;
+  /** What was credited to the treasury, once settled. */
+  creditedCents?: Cents;
+  /** The address to pay, for an invoice in a coin of another chain (a BTC address, say). */
+  payAddress?: string;
+  /** The amount of `asset` to send, as the provider quoted it (a decimal string, never a float). */
+  payAmount?: string;
+  /** The provider's hosted payment page. */
+  invoiceUrl?: string;
+  /** When an unpaid invoice expires. */
+  expiresAt?: Iso;
+  /** The provider's reference, which makes a webhook delivered twice credit once. */
+  ref: string;
+  tx?: ChainTx;
+}
+
+/** Money going out. */
+export interface Withdrawal {
+  id: string;
+  at: Iso;
+  amountCents: Cents;
+  /** The user's address, on `chain`. */
+  address: string;
+  chain: ChainId;
+  status: 'pending' | 'sending' | 'sent' | 'failed';
+  tx?: ChainTx;
+  error?: string;
+}
+
+/** A venue's id, as the catalog names it. */
+export type VenueId = string;
+
+/** What kind of work a venue does with capital. */
+export type VenueKind = 'yield' | 'swap' | 'prediction' | 'paper';
+
+/** A place the agent can put capital, run by the platform for every user. */
+export interface Venue {
+  id: VenueId;
+  name: string;
+  kind: VenueKind;
+  description: string;
+  /** Whether it runs today, or is listed as coming. */
+  status: 'live' | 'soon';
+  /** The strategy category it serves, which is how the risk policy blocks it. */
+  category: StrategyCategory;
 }

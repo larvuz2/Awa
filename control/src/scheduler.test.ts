@@ -27,9 +27,9 @@ describe('the scheduler', () => {
   test('ticks every few minutes and wakes a Starter agent once a day', async () => {
     plane = await testPlane({ env: { AWA_TICK_MINUTES: '5' } });
     await plane.engine.workspace('local');
-    expect(await plane.scheduler.runOnce(t0)).toEqual({ users: 1, ticked: 1, woke: 1, skipped: 0 });
+    expect(await plane.scheduler.runOnce(t0)).toEqual({ users: 1, ticked: 1, woke: 1, skipped: 0, deposits: 0 });
     await plane.engine.idle('local');
-    expect(await plane.scheduler.runOnce(later(60_000))).toEqual({ users: 1, ticked: 0, woke: 0, skipped: 0 });
+    expect(await plane.scheduler.runOnce(later(60_000))).toEqual({ users: 1, ticked: 0, woke: 0, skipped: 0, deposits: 0 });
     expect(await plane.scheduler.runOnce(later(5 * 60_000))).toMatchObject({ ticked: 1, woke: 0 });
     expect(await plane.scheduler.runOnce(later(WAKE_INTERVAL_MS.free))).toMatchObject({ woke: 1 });
     await plane.engine.idle('local');
@@ -50,7 +50,7 @@ describe('the scheduler', () => {
     plane = await testPlane();
     await plane.engine.workspace('local');
     await plane.engine.setPaused('local', true);
-    expect(await plane.scheduler.runOnce(t0)).toEqual({ users: 1, ticked: 1, woke: 0, skipped: 1 });
+    expect(await plane.scheduler.runOnce(t0)).toEqual({ users: 1, ticked: 1, woke: 0, skipped: 1, deposits: 0 });
   });
 
   test('an agent whose compute budget is spent is not woken', async () => {

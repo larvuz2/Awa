@@ -13,7 +13,7 @@
 import type Stripe from 'stripe';
 import { ScriptedRuntime, type AgentRuntime, type Turn, type TurnContext } from '@awa/core';
 import type { Authenticator } from './auth.ts';
-import { createControlPlane, type ControlPlane, type Log } from './app.ts';
+import { createControlPlane, type ControlPlane, type Log, type Overrides } from './app.ts';
 import { loadConfig, type Env } from './config.ts';
 import { MemoryControlStore } from './stores/memory.ts';
 
@@ -30,10 +30,14 @@ export function quietLog(): Log & { lines: string[] } {
  * A control plane for a test.
  *
  * @param opts `env`: variables on top of an empty environment; `runtime`, `auth`, `stripe`: parts
- *   to use instead of the defaults (the scripted runtime at speed 0, the local user, no Stripe).
+ *   to use instead of the defaults (the scripted runtime at speed 0, the local user, no Stripe);
+ *   `custody`, `reader`, `provider`: the crypto rails' parts (none: real money off).
  */
 export async function testPlane(
-  opts: { env?: Env; runtime?: AgentRuntime; auth?: Authenticator; stripe?: Stripe; heartbeatMs?: number } = {},
+  opts: { env?: Env; runtime?: AgentRuntime; auth?: Authenticator; stripe?: Stripe; heartbeatMs?: number } & Pick<
+    Overrides,
+    'custody' | 'reader' | 'provider'
+  > = {},
 ): Promise<ControlPlane & { log: ReturnType<typeof quietLog> }> {
   const log = quietLog();
   const config = loadConfig({ AWA_SITE_URL: 'https://awa.example', ...opts.env });
@@ -42,6 +46,9 @@ export async function testPlane(
     runtime: opts.runtime ?? new ScriptedRuntime({ speed: 0 }),
     auth: opts.auth,
     stripe: opts.stripe,
+    custody: opts.custody,
+    reader: opts.reader,
+    provider: opts.provider,
     heartbeatMs: opts.heartbeatMs,
     engine: { incomeFlashMs: 0 },
   });

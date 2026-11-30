@@ -8,13 +8,14 @@ AWA is an npm workspace of three packages and the files they read:
   (the treasury as a fold over the ledger, the risk engine, the allocator), and `core/src/engine`: the engine, its
   memory store, its scripted runtime, and the agent's tools. It does no I/O, so it runs the same in Node and in the
   browser.
-- `control/` (`@awa/control`): the control plane. Fastify, the Claude Agent SDK runtime, the Supabase store, Stripe
-  billing, and the scheduler. Deployed to Google Cloud Run.
+- `control/` (`@awa/control`): the control plane. Fastify, the Claude Agent SDK runtime, the Supabase store, the
+  crypto rails (custody, deposits, the on-chain venues), Stripe billing, and the scheduler. Deployed to Google Cloud
+  Run or Modal.
 - `web/` (`@awa/web`): the site. The landing page (`index.html`) and the app (`app/index.html`), Vite, React, and
   Tailwind. Deployed to Netlify. With no backend configured it runs the engine in the browser as a demo.
 - `agent/`: the principal agent's constitution (`principal/SYSTEM.md`) and the specialists it spawns (`specialists/`).
 - `supabase/migrations/`: the database, in the order of the file names.
-- `catalog.json`: the brand, the plans and their prices, and the connectors.
+- `catalog.json`: the brand, the plans and their prices, the deposit coins, and the venues.
 
 `docs/architecture.md` has the module map and how an event travels from the Agent SDK to the screen.
 
@@ -42,10 +43,18 @@ These hold everywhere. A change that breaks one is a bug, whatever a test or a d
   database's row-level security enforces the same. The agent sees its own user's workspace only.
 - **Paper by default.** A new account starts in paper mode with simulated capital. Live money needs a plan that
   allows it and the user's own action.
+- **Real money is USDC on Base, in the user's own account, and moves only through venues.** Each user's agent has an
+  on-chain account of its own (`Wallet`); deposits in any accepted coin settle there as USDC, and a live strategy
+  moves capital only through a venue the platform runs (`VenueGateway`), with the ledger written from the confirmed
+  fill and its transaction, never from what was asked. A live strategy without a venue never executes.
+- **Deposits and withdrawals are the user's, never the agent's.** No tool reaches them. A deposit is credited once
+  per provider reference, from the amount that actually settled; a withdrawal is the user's request, checked against
+  the cash outside strategies and held until custody reports it sent or failed. Custody and provider credentials stay
+  in the control plane, out of the agent's process.
 
 ## One source of truth
 
-- A price, plan, or connector is changed in `catalog.json` and nowhere else. Stripe prices are matched by lookup key
+- A price, plan, deposit coin, or venue is changed in `catalog.json` and nowhere else. Stripe prices are matched by lookup key
   (`awa_<plan>_monthly`), never by an id in code.
 - A record's shape is defined once, in `core/src/types.ts`; an event in `core/src/events.ts`; a route in
   `core/src/api.ts` (`ROUTES`). The control plane, the site, and the demo import them; none redefines them.

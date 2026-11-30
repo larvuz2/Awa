@@ -30,7 +30,7 @@ function allocate(amountCents: number, more: Partial<Proposal> = {}): Proposal {
     kind: 'allocate',
     title: 'test',
     rationale: 'test',
-    strategy: { id: 's', category: 'digital_products', allocatedCents: 0 },
+    strategy: { id: 's', category: 'yield', allocatedCents: 0, venue: 'usdc-yield' },
     amountCents,
     maxLossCents: Math.min(amountCents, 2_000),
     confidence: 0.6,
@@ -169,5 +169,75 @@ describe('YOLO mode', () => {
 
   test('is off by default', () => {
     expect(DEFAULT_POLICY.autopilot).toBe(false);
+  });
+
+  test('never waives the venue check: live money without a venue is blocked', () => {
+    const v = evaluate(allocate(1_000, { strategy: { id: 's', category: 'yield', allocatedCents: 0 } }), treasury({}, 'live'), yolo);
+    expect(v).toMatchObject({ status: 'blocked', autopilot: false });
+  });
+});
+
+describe('the plan', () => {
+  const starter = { name: 'Starter', live: false };
+  const pro = { name: 'Pro', live: true };
+
+  test('a live move on a paper-only plan fails the plan check, and YOLO mode does not waive it', () => {
+    const v = evaluate(allocate(500), treasury({}, 'live'), { ...DEFAULT_POLICY, autopilot: true }, starter);
+    expect(v).toMatchObject({ status: 'blocked', autopilot: false });
+    expect(v.checks.find((c) => c.name === 'Plan')).toEqual({
+      name: 'Plan',
+      passed: false,
+      detail: 'Starter runs paper money only; choose Pro or Max to let your agent work with real money',
+    });
+  });
+
+  test('a live plan passes, and paper money has no plan check', () => {
+    expect(check('Plan', allocate(500), treasury({}, 'live'), DEFAULT_POLICY)).toBeUndefined();
+    expect(evaluate(allocate(500), treasury({}, 'live'), DEFAULT_POLICY, pro).checks.find((c) => c.name === 'Plan')?.passed).toBe(true);
+    expect(evaluate(allocate(500), treasury(), DEFAULT_POLICY, starter).checks.some((c) => c.name === 'Plan')).toBe(false);
+  });
+});
+
+describe('venues', () => {
+  const plain = { id: 's', category: 'digital_products', allocatedCents: 0 };
+
+  test('a live move whose strategy names no venue fails the venue check', () => {
+    const v = evaluate(allocate(500, { strategy: plain }), treasury({}, 'live'), DEFAULT_POLICY);
+    expect(v.status).toBe('blocked');
+    expect(v.checks.find((c) => c.name === 'Venue')).toMatchObject({ passed: false, detail: expect.stringMatching(/names none/) });
+  });
+
+  test('a live move through a live venue passes the venue check and waits for the user', () => {
+    const v = evaluate(allocate(500), treasury({}, 'live'), DEFAULT_POLICY);
+    expect(v.checks.find((c) => c.name === 'Venue')).toMatchObject({ passed: true });
+    expect(v.status).toBe('awaiting_approval');
+  });
+
+  test('a venue that is not live yet, or that the catalog does not list, is blocked on paper too', () => {
+    const soon = allocate(500, { strategy: { ...plain, category: 'prediction', venue: 'prediction' } });
+    expect(check('Venue', soon, treasury())).toBe(false);
+    const unknown = allocate(500, { strategy: { ...plain, venue: 'moon-dex' } });
+    expect(check('Venue', unknown, treasury())).toBe(false);
+  });
+
+  test('a paper strategy without a venue has no venue check', () => {
+    expect(evaluate(allocate(500, { strategy: plain }), treasury(), DEFAULT_POLICY).checks.some((c) => c.name === 'Venue')).toBe(false);
+  });
+
+  test("a venue whose category the policy blocks is blocked, whatever the strategy's own category", () => {
+    const p = allocate(500, { strategy: { ...plain, venue: 'swap-eth' } });
+    expect(check('Allowed category', p, treasury(), { ...DEFAULT_POLICY, blockedCategories: ['markets'] })).toBe(false);
+  });
+
+  test('held cash is out of reach: a move larger than available after a hold fails', () => {
+    const ledger = [{ id: 'd', at: '2026-11-01T00:00:00Z', kind: 'deposit' as const, amountCents: 100_000, description: '', verified: true, mode: 'live' as const }];
+    const out = deriveTreasury(ledger, DEFAULT_POLICY, 'live', NOW, { outgoingCents: 50_000, enteringCents: 0 });
+    expect(out).toMatchObject({ availableCents: 30_000, protectedCents: 20_000, heldCents: 50_000, totalCents: 100_000 });
+    expect(check('Available capital', allocate(30_000), out)).toBe(true);
+    expect(check('Available capital', allocate(30_001), out)).toBe(false);
+    const entering = deriveTreasury(ledger, DEFAULT_POLICY, 'live', NOW, { outgoingCents: 0, enteringCents: 50_000 });
+    expect(entering).toMatchObject({ availableCents: 10_000, protectedCents: 40_000, heldCents: 50_000 });
+    expect(check('Available capital', allocate(10_001), entering)).toBe(false);
+    expect(check('Protected reserve', allocate(10_001), entering)).toBe(false);
   });
 });

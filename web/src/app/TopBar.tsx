@@ -7,16 +7,17 @@
 /**
  * The top bar: the mark and wordmark on the left, the agent's live state in the middle (its motion
  * and word, shimmering while it works), and on the right what the user cares about most, the
- * treasury and today's result, beside the pause switch, billing, and the account menu. While YOLO
+ * treasury and today's result, beside Add funds (the app's hero action), the pause switch, billing,
+ * and the account menu. While YOLO
  * mode is on, a badge says so and opens its settings, so the user never forgets the agent is not
  * asking.
  *
  * It reads `agentState`, `paused`, `treasury`, and `profile` from the snapshot, and follows
  * `ledger.entry` events so the total glows when verified income lands. On a phone it keeps the
- * mark, the motion, the total, and the pause switch.
+ * mark, the motion, the total, Add funds as an icon, and the pause switch.
  * @module
  */
-import { CreditCard, LogOut, PanelRightOpen, Pause, Play, RotateCcw, SlidersHorizontal, WifiOff, Zap } from 'lucide-react';
+import { ArrowUpFromLine, CreditCard, LogOut, PanelRightOpen, Pause, Play, Plus, RotateCcw, SlidersHorizontal, WifiOff, Zap } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { AgentMotion, AwaMark, STATE_LABEL } from '../motion/index.ts';
 import { navigate, useRoute } from '../lib/router.ts';
@@ -32,7 +33,7 @@ import { Money } from './ui.tsx';
  * @returns The avatar button and, when open, its menu.
  */
 function AccountMenu() {
-  const { snapshot, account, client, openTab } = useApp();
+  const { snapshot, account, client, openTab, openFunds } = useApp();
   const [open, setOpen] = useState(false);
   const box = useRef<HTMLDivElement>(null);
   const name = snapshot.profile.name || account?.email || snapshot.profile.email || 'You';
@@ -61,7 +62,7 @@ function AccountMenu() {
         onClick={() => setOpen((o) => !o)}
         aria-haspopup="menu"
         aria-expanded={open}
-        aria-label="Account"
+        aria-label="Account menu"
         className="awa-gradient grid size-8 place-items-center rounded-full text-[13px] font-semibold text-white ring-2 ring-surface-0"
       >
         {initial}
@@ -83,7 +84,19 @@ function AccountMenu() {
             className="flex w-full items-center gap-2.5 px-3.5 py-2.5 text-left text-[13px] text-mist/80 hover:bg-white/5"
           >
             <CreditCard className="size-4 text-mist/45" aria-hidden />
-            Billing and plan
+            Account and plan
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              setOpen(false);
+              openFunds('withdraw');
+            }}
+            className="flex w-full items-center gap-2.5 px-3.5 py-2.5 text-left text-[13px] text-mist/80 hover:bg-white/5"
+          >
+            <ArrowUpFromLine className="size-4 text-mist/45" aria-hidden />
+            Withdraw
           </button>
           <button
             type="button"
@@ -91,7 +104,7 @@ function AccountMenu() {
             onClick={() => {
               setOpen(false);
               navigate('workspace');
-              openTab('connectors');
+              openTab('settings');
             }}
             className="flex w-full items-center gap-2.5 px-3.5 py-2.5 text-left text-[13px] text-mist/80 hover:bg-white/5"
           >
@@ -128,7 +141,7 @@ export interface TopBarProps {
  * @returns A `header`.
  */
 export function TopBar({ onShowPanel }: TopBarProps) {
-  const { snapshot, ws, openTab } = useApp();
+  const { snapshot, ws, openTab, openFunds } = useApp();
   const toast = useToast();
   const { route } = useRoute();
   const [flash, setFlash] = useState(0);
@@ -181,7 +194,7 @@ export function TopBar({ onShowPanel }: TopBarProps) {
             type="button"
             onClick={() => {
               navigate('workspace');
-              openTab('connectors');
+              openTab('settings');
             }}
             className="awa-gradient inline-flex h-7 items-center gap-1 rounded-full px-2 text-[11.5px] font-semibold tracking-wide text-white shadow-[0_4px_18px_-6px_rgb(255_75_110/0.7)]"
             title="YOLO mode is on: your agent executes without asking. Open settings."
@@ -217,6 +230,16 @@ export function TopBar({ onShowPanel }: TopBarProps) {
         </span>
         <button
           type="button"
+          onClick={() => openFunds('deposit')}
+          className="awa-gradient inline-flex size-8 items-center justify-center gap-1.5 rounded-lg text-[12.5px] font-semibold text-white shadow-[0_6px_20px_-8px_rgb(255_75_110/0.7)] transition hover:brightness-110 sm:w-auto sm:px-2.5"
+          aria-label="Add funds"
+          title="Add funds"
+        >
+          <Plus className="size-4" strokeWidth={2.5} aria-hidden />
+          <span className="hidden sm:inline">Add funds</span>
+        </button>
+        <button
+          type="button"
           onClick={() => void toggle()}
           className={`inline-flex h-8 items-center gap-1.5 rounded-lg px-2 text-[12.5px] font-medium ring-1 ring-inset transition sm:px-2.5 ${
             snapshot.paused ? 'bg-amber/12 text-amber ring-amber/30 hover:bg-amber/20' : 'text-mist/70 ring-line hover:bg-white/5 hover:text-mist'
@@ -233,7 +256,7 @@ export function TopBar({ onShowPanel }: TopBarProps) {
           className={`hidden h-8 items-center gap-1.5 rounded-lg px-2.5 text-[12.5px] font-medium transition lg:inline-flex ${route === 'billing' ? 'bg-surface-3 text-mist' : 'text-mist/60 hover:bg-white/5 hover:text-mist'}`}
         >
           <CreditCard className="size-3.5" aria-hidden />
-          Billing
+          Account
         </button>
         {onShowPanel ? (
           <button type="button" onClick={onShowPanel} className="hidden rounded-lg p-1.5 text-mist/50 hover:bg-white/5 hover:text-mist lg:block" aria-label="Show the panel" title="Show the panel">

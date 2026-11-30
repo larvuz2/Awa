@@ -5,8 +5,9 @@
  */
 
 /**
- * The demo: the real engine running in this tab, with a memory store, the scripted runtime, and
- * paper money, so the site shows the actual ledger, risk engine, and approval flow with no backend.
+ * The demo: the real engine running in this tab, with a memory store, the scripted runtime, paper
+ * money, and a simulated chain, so the site shows the actual ledger, risk engine, approval flow,
+ * and the way money comes in and goes out, with no backend.
  *
  * The client seeds a lived-in week (`seedHistory`) and then keeps the agent alive on timers the
  * way the control plane's scheduler would: the paper market ticks every six to ten seconds,
@@ -17,27 +18,49 @@
  * The demo's compute budget is not enforced, so a visitor who stays a while still sees the agent
  * wake on its own; the compute it spends is still written to the ledger and the usage meter.
  *
- * Billing has no payment provider here: a plan change or a deposit is applied to the engine at
- * once (`setPlan`, `deposit`) and recorded as a demo invoice, and the result says no money moved.
+ * Money plays the control plane's crypto rails with nothing real behind them. The wallet is a
+ * fixed address on Base Sepolia, Base's test network, made up from a seed and kept by "Demo". A
+ * deposit walks the statuses a real one does, waiting for payment, confirming, converting, and
+ * credited, over about eight seconds, each step reported to the engine through `trackDeposit`, so
+ * the first one takes the workspace live exactly as real money would. A withdrawal is requested
+ * from the engine, which holds it to the cash outside strategies, then reported sending and sent
+ * with a made-up transaction. Invoices quote fixed demo prices. Once live, strategies move through the
+ * engine's `SimulatedGateway`, answered a few seconds late ({@link PacedGateway}) so a decision is
+ * seen executing on-chain before it fills. A plan is paid from the balance
+ * through `payPlanFromBalance`; card checkout is off, as it is on a deployment without Stripe.
  * One client exists per tab ({@link demoClient}), so React's development double-mount never starts
  * a second engine.
  * @module
  */
 import {
   CATALOG,
+  createRng,
   Engine,
-  formatUsd,
+  hashSeed,
+  explorerTxUrl,
   MemoryStore,
   planById,
   ScriptedRuntime,
   seedHistory,
+  SimulatedGateway,
   type AwaEvent,
   type BillingSnapshot,
-  type Connector,
+  type ChainTx,
+  type CreateDepositBody,
+  type CreateWithdrawalBody,
   type Decision,
+  type Deposit,
+  type DepositAsset,
+  type Fill,
   type Invoice,
+  type Mark,
   type PlanId,
   type RiskPolicy,
+  type Subscription,
+  type VenueGateway,
+  type Wallet,
+  type WalletResponse,
+  type Withdrawal,
   type WorkspaceSnapshot,
 } from '@awa/core';
 import type { AwaClient, ConnectionStatus, PaymentResult } from './client.ts';
@@ -55,9 +78,97 @@ const WAKE_PROMPTS = [
 /** The first cycle, kept short so it lands within a visitor's first seconds. */
 const FIRST_PROMPT = 'Morning check-in: review the treasury and the active strategies, then look for one new opportunity.';
 
+/** The demo's chain: Base's test network, so nothing on the page could be mistaken for real money. */
+const CHAIN = 'base-sepolia' as const;
+
+/** Milliseconds after a deposit is created at which it reaches each later status. */
+const DEPOSIT_STEPS: { status: Deposit['status']; at: number }[] = [
+  { status: 'confirming', at: 2600 },
+  { status: 'converting', at: 5200 },
+  { status: 'credited', at: 8000 },
+];
+
+/**
+ * What a demo invoice quotes each coin at, in cents per whole coin, and how many decimals the
+ * quote keeps. Fixed, since the demo has no market to ask.
+ */
+const QUOTES: Record<string, { centsPerCoin: bigint; decimals: number }> = {
+  BTC: { centsPerCoin: 9_500_000n, decimals: 8 },
+  ETH: { centsPerCoin: 350_000n, decimals: 6 },
+  SOL: { centsPerCoin: 18_000n, decimals: 4 },
+  USDT: { centsPerCoin: 100n, decimals: 2 },
+  USDC: { centsPerCoin: 100n, decimals: 2 },
+};
+
+/** How long an unpaid demo invoice stays open. */
+const INVOICE_TTL_MS = 30 * 60_000;
+
 /** A whole number of milliseconds between two bounds. */
 function between(min: number, max: number): number {
   return Math.round(min + Math.random() * (max - min));
+}
+
+/**
+ * Quotes a dollar amount in a coin, as a decimal string.
+ *
+ * Integer arithmetic on `bigint`, so the quote is exact to its last decimal and never passes
+ * through a float.
+ *
+ * @param cents Dollars to pay, in cents.
+ * @param asset The coin.
+ * @returns For example `0.00105263` for $100 of BTC.
+ */
+function quote(cents: number, asset: DepositAsset): string {
+  const q = QUOTES[asset] ?? QUOTES.USDC;
+  const scale = 10n ** BigInt(q.decimals);
+  const units = (BigInt(cents) * scale + q.centsPerCoin - 1n) / q.centsPerCoin;
+  const whole = units / scale;
+  const frac = (units % scale).toString().padStart(q.decimals, '0');
+  return `${whole}.${frac}`;
+}
+
+/** A demo invoice's pay address, in the shape of the coin's own chain. */
+function payAddress(asset: DepositAsset, seed: string): string {
+  const rng = createRng(hashSeed(`${asset}:${seed}`));
+  const draw = (alphabet: string, n: number) => Array.from({ length: n }, () => alphabet[rng.int(0, alphabet.length - 1)]).join('');
+  if (asset === 'BTC') return `bc1q${draw('023456789acdefghjklmnpqrstuvwxyz', 38)}`;
+  if (asset === 'SOL') return draw('123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz', 44);
+  return `0x${draw('0123456789abcdef', 40)}`;
+}
+
+/** A made-up transaction on the demo's chain. */
+function fakeTx(seed: string): ChainTx {
+  const rng = createRng(hashSeed(seed));
+  const hash = `0x${Array.from({ length: 64 }, () => '0123456789abcdef'[rng.int(0, 15)]).join('')}`;
+  return { chain: CHAIN, hash, url: explorerTxUrl(CHAIN, hash) };
+}
+
+/**
+ * The demo's venues: the engine's {@link SimulatedGateway}, with every entry and exit answered a
+ * few seconds late, the way a transaction waits for its block, so a live decision is seen
+ * `executing` before it is `executed`. Marks answer at once.
+ */
+class PacedGateway implements VenueGateway {
+  private readonly inner = new SimulatedGateway({ seed: hashSeed('awa-demo-venues'), chain: CHAIN });
+
+  /** Resolves after a block's worth of waiting. */
+  private settle(): Promise<void> {
+    return new Promise((resolve) => setTimeout(resolve, between(2500, 4500)));
+  }
+
+  async enter(req: Parameters<VenueGateway['enter']>[0]): Promise<Fill> {
+    await this.settle();
+    return this.inner.enter(req);
+  }
+
+  async exit(req: Parameters<VenueGateway['exit']>[0]): Promise<Fill> {
+    await this.settle();
+    return this.inner.exit(req);
+  }
+
+  marks(userId: string): Promise<Mark[]> {
+    return this.inner.marks(userId);
+  }
 }
 
 /** The engine in the browser, driven like a scheduled agent. */
@@ -68,11 +179,13 @@ class DemoClient implements AwaClient {
   private readonly invoices: Invoice[] = [];
   private driving = false;
   private wakes = 0;
+  private deposits = 0;
 
   constructor() {
     this.engine = new Engine({
       store: new MemoryStore(),
       runtime: new ScriptedRuntime({ speed: 1 }),
+      gateway: new PacedGateway(),
       wakeOnApproval: true,
       enforceComputeBudget: false,
       onError: (error, context) => console.warn(`demo engine: ${context}`, error),
@@ -158,10 +271,6 @@ class DemoClient implements AwaClient {
     return this.engine.reject(USER, decisionId);
   }
 
-  setConnector(connectorId: string, connected: boolean): Promise<Connector> {
-    return this.engine.setConnector(USER, connectorId, connected);
-  }
-
   updatePolicy(patch: Partial<RiskPolicy>): Promise<RiskPolicy> {
     return this.engine.updatePolicy(USER, patch);
   }
@@ -172,7 +281,7 @@ class DemoClient implements AwaClient {
       subscription: this.engine.snapshot(USER).subscription,
       plans: CATALOG.plans,
       invoices: [...this.invoices],
-      checkoutEnabled: true,
+      checkoutEnabled: false,
     };
   }
 
@@ -190,15 +299,84 @@ class DemoClient implements AwaClient {
     return { applied: true, message: `You're on ${plan.name}. Demo — no charge.` };
   }
 
-  async deposit(amountCents: number): Promise<PaymentResult> {
-    const ref = `demo_${this.engine.now().getTime().toString(36)}`;
-    await this.engine.deposit(USER, amountCents, ref);
-    this.invoice(`Added ${formatUsd(amountCents)} to your agent (demo)`, amountCents);
-    return { applied: true, message: `${formatUsd(amountCents)} of paper money added. Demo — no charge.` };
-  }
-
   portal(): Promise<PaymentResult> {
     return Promise.resolve({ applied: true, message: 'The demo has no billing portal. With a backend connected, this opens Stripe.' });
+  }
+
+  async wallet(): Promise<WalletResponse> {
+    await this.ready;
+    let wallet = this.engine.snapshot(USER).wallet;
+    if (!wallet) {
+      const rng = createRng(hashSeed('awa-demo-wallet'));
+      const next: Wallet = {
+        chain: CHAIN,
+        address: `0x${Array.from({ length: 40 }, () => '0123456789abcdef'[rng.int(0, 15)]).join('')}`,
+        custody: 'Demo',
+        createdAt: this.engine.now().toISOString(),
+      };
+      await this.engine.setWallet(USER, next);
+      wallet = next;
+    }
+    return { wallet, assets: CATALOG.depositAssets.map((a) => a.id), depositsEnabled: true };
+  }
+
+  async createDeposit(body: CreateDepositBody): Promise<Deposit> {
+    const { wallet } = await this.wallet();
+    const now = this.engine.now();
+    this.deposits += 1;
+    const ref = `demo_dep_${now.getTime().toString(36)}_${this.deposits}`;
+    const requestedCents = body.amountCents ?? 10_000;
+    const invoice = body.method === 'invoice';
+    const first: Deposit = {
+      id: ref,
+      at: now.toISOString(),
+      asset: body.asset,
+      method: body.method,
+      status: 'awaiting_payment',
+      requestedCents,
+      payAddress: invoice ? payAddress(body.asset, ref) : wallet.address,
+      payAmount: quote(requestedCents, body.asset),
+      expiresAt: invoice ? new Date(now.getTime() + INVOICE_TTL_MS).toISOString() : undefined,
+      ref,
+    };
+    const created = await this.engine.trackDeposit(USER, first);
+    for (const step of DEPOSIT_STEPS) {
+      setTimeout(() => {
+        const credited = step.status === 'credited';
+        const settled: Deposit = {
+          ...first,
+          status: step.status,
+          creditedCents: credited ? this.settledCents(first) : undefined,
+          tx: credited ? fakeTx(ref) : undefined,
+        };
+        void this.engine.trackDeposit(USER, settled).catch(() => undefined);
+      }, step.at);
+    }
+    return created;
+  }
+
+  /**
+   * What a demo deposit settles as: the dollars asked for, less a half-percent conversion spread
+   * for any coin that is not already USDC, rounded once at the end.
+   */
+  private settledCents(d: Deposit): number {
+    const asked = d.requestedCents ?? 0;
+    return d.asset === 'USDC' ? asked : Math.round((asked * 995) / 1000);
+  }
+
+  async createWithdrawal(body: CreateWithdrawalBody): Promise<Withdrawal> {
+    await this.ready;
+    const pending = await this.engine.requestWithdrawal(USER, body);
+    setTimeout(() => void this.engine.settleWithdrawal(USER, pending.id, { status: 'sending' }).catch(() => undefined), 1500);
+    setTimeout(() => void this.engine.settleWithdrawal(USER, pending.id, { status: 'sent', tx: fakeTx(pending.id) }).catch(() => undefined), 4500);
+    return pending;
+  }
+
+  async payFromBalance(planId: PlanId): Promise<Subscription> {
+    await this.ready;
+    const renews = new Date(this.engine.now().getTime() + 30 * 86_400_000).toISOString();
+    await this.engine.payPlanFromBalance(USER, planId, renews);
+    return this.engine.snapshot(USER).subscription;
   }
 }
 

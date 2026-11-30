@@ -8,11 +8,12 @@
  * Pricing, read from the catalog (`CATALOG.plans`), the one place a price or a plan changes. Each
  * card shows the monthly price, the share of realized profit the plan keeps, whether it runs paper
  * or real money, and the plan's features, and links to that plan's sign-up. The highlighted plan is
- * the one the catalog marks.
+ * the one the catalog marks. Paid plans are paid from the agent's own balance, so the page says so
+ * on each card and under them: nobody needs a card or a bank to upgrade.
  * @module
  */
 import { CATALOG, type Plan } from '@awa/core';
-import { ArrowRight, Check, CreditCard, Landmark, RotateCcw, Wallet } from 'lucide-react';
+import { ArrowRight, Check, RotateCcw, Wallet } from 'lucide-react';
 import { CtaLink } from '../components/Button.tsx';
 import { SectionHeader } from '../components/SectionHeader.tsx';
 import { proseUsd } from '../format.ts';
@@ -34,7 +35,7 @@ export function Pricing() {
           id="pricing-title"
           eyebrow="Pricing"
           title="Start free. Upgrade when it earns your trust."
-          lede="Every plan includes the money log, the decision history, and the screenshot vault. Paid plans add real money, more compute, and more specialists."
+          lede="Every plan includes the money log, the decision history, and the evidence vault. Paid plans add real money, more compute, and more specialists, paid from your agent’s own balance."
         />
         <ul className="mt-14 grid items-stretch gap-5 lg:grid-cols-3">
           {CATALOG.plans.map((plan) => (
@@ -49,12 +50,8 @@ export function Pricing() {
             Cancel anytime
           </li>
           <li className="flex items-center gap-2">
-            <span className="flex gap-1 text-violet" aria-hidden="true">
-              <CreditCard className="size-4" />
-              <Landmark className="size-4" />
-              <Wallet className="size-4" />
-            </span>
-            Fund your agent with card, bank, or wallet
+            <Wallet className="size-4 text-violet" aria-hidden="true" />
+            Pay from your agent’s balance
           </li>
           <li className="flex items-center gap-2">
             <Check className="size-4 text-violet" aria-hidden="true" />
@@ -94,6 +91,10 @@ function PlanCard({ plan }: { plan: Plan }) {
         <span className={featured ? 'text-white/55' : 'text-midnight/50'}>/ month</span>
       </p>
       <p className={`mt-1.5 text-[0.82rem] ${featured ? 'text-dawn/85' : 'text-midnight/50'}`}>{fee}</p>
+      <p className={`mt-1 flex items-center gap-1.5 text-[0.82rem] ${featured ? 'text-white/55' : 'text-midnight/45'}`}>
+        <Wallet className="size-3.5" aria-hidden="true" />
+        {plan.priceMonthlyCents > 0 ? 'Paid from your agent’s balance' : 'Nothing to pay'}
+      </p>
       <CtaLink href={planUrl(plan.id)} variant={featured ? 'primary-dark' : plan.id === 'free' ? 'primary' : 'secondary'} size="lg" className="mt-7 w-full">
         {ACTION[plan.id]}
         <ArrowRight className="size-4" aria-hidden="true" />

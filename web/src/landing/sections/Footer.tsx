@@ -14,7 +14,7 @@ import { AppIcon, GithubMark, Wordmark } from '../components/Brand.tsx';
 import { APP_URL, CONTRIBUTING_URL, GITHUB_URL, LICENSE_URL, SECTIONS, SIGN_IN_URL } from '../links.ts';
 
 const COLUMNS: { title: string; links: { label: string; href: string; external?: boolean }[] }[] = [
-  { title: 'Product', links: SECTIONS.slice(0, 4).map((s) => ({ label: s.label, href: `#${s.id}` })) },
+  { title: 'Product', links: [...SECTIONS.map((s) => ({ label: s.label, href: `#${s.id}` })), { label: 'Open source', href: '#open-source' }] },
   {
     title: 'Open source',
     links: [
@@ -82,8 +82,9 @@ export function Footer() {
         </div>
         <div className="mt-14 border-t border-white/10 pt-8 text-xs leading-relaxed text-white/45">
           <p className="max-w-3xl">
-            AWA is software, not a financial advisor. Results are not guaranteed; you can lose money. Paper mode uses simulated capital. Examples on this page are
-            illustrations in paper mode, not results.
+            AWA is software, not a financial advisor, and nothing here is financial advice. Results are not guaranteed; you can lose money, and crypto prices can move
+            fast. Digital dollars (USDC) are not a bank deposit and are not insured. Which coins you can use, and what your agent may do with them, depends on where you
+            live. Paper mode uses simulated capital. Examples on this page are illustrations in paper mode, not results.
           </p>
           <p className="mt-4">© 2026 AWA contributors · AWA™ · Open source under MPL-2.0 · Powered by Claude</p>
         </div>

@@ -22,10 +22,15 @@ import type {
   AwaEvent,
   AwaEventType,
   BillingSnapshot,
-  Connector,
+  CreateDepositBody,
+  CreateWithdrawalBody,
   Decision,
+  Deposit,
   PlanId,
   RiskPolicy,
+  Subscription,
+  WalletResponse,
+  Withdrawal,
   WorkspaceSnapshot,
 } from '@awa/core';
 
@@ -64,15 +69,23 @@ export interface AwaClient {
   setPaused(paused: boolean): Promise<boolean>;
   approve(decisionId: string): Promise<Decision>;
   reject(decisionId: string): Promise<Decision>;
-  setConnector(connectorId: string, connected: boolean): Promise<Connector>;
   updatePolicy(patch: Partial<RiskPolicy>): Promise<RiskPolicy>;
   billing(): Promise<BillingSnapshot>;
-  /** Starts (or changes) a subscription to a plan. */
+  /** Starts (or changes) a card subscription to a plan, where the deployment has card checkout. */
   checkout(planId: PlanId): Promise<PaymentResult>;
-  /** Adds money to the treasury. */
-  deposit(amountCents: number): Promise<PaymentResult>;
-  /** Opens the payment provider's billing portal. */
+  /** Opens the card provider's billing portal. */
   portal(): Promise<PaymentResult>;
+  /** The agent's on-chain account (opened on first call) and the coins it takes in. */
+  wallet(): Promise<WalletResponse>;
+  /**
+   * Starts funding the agent: the wallet's own address for a direct deposit, or a hosted invoice.
+   * The deposit's progress then arrives as `deposit.updated` events.
+   */
+  createDeposit(body: CreateDepositBody): Promise<Deposit>;
+  /** Asks for money back as USDC; its progress arrives as `withdrawal.updated` events. */
+  createWithdrawal(body: CreateWithdrawalBody): Promise<Withdrawal>;
+  /** Pays a plan's month from the agent's own balance. */
+  payFromBalance(planId: PlanId): Promise<Subscription>;
 }
 
 /**
@@ -96,6 +109,9 @@ const EVENT_TYPES = {
   'connector.updated': true,
   'policy.updated': true,
   'subscription.updated': true,
+  'wallet.updated': true,
+  'deposit.updated': true,
+  'withdrawal.updated': true,
   'run.started': true,
   'run.finished': true,
   error: true,
@@ -163,6 +179,12 @@ function hasPayload(type: AwaEventType, value: Record<string, unknown>): value i
       return isRecord(value.policy) && typeof value.policy.protectedFraction === 'number';
     case 'subscription.updated':
       return isRecord(value.subscription) && typeof value.subscription.planId === 'string';
+    case 'wallet.updated':
+      return isRecord(value.wallet) && typeof value.wallet.address === 'string';
+    case 'deposit.updated':
+      return isRecord(value.deposit) && typeof value.deposit.id === 'string' && typeof value.deposit.status === 'string';
+    case 'withdrawal.updated':
+      return isRecord(value.withdrawal) && typeof value.withdrawal.id === 'string' && typeof value.withdrawal.status === 'string';
     case 'run.started':
     case 'run.finished':
       return typeof value.runId === 'string';

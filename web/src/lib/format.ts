@@ -12,7 +12,7 @@
  * words around it, so every view of the same record reads the same.
  * @module
  */
-import type { Cents, DecisionStatus, LedgerEntry, StrategyStatus, Subagent } from '@awa/core';
+import type { Cents, DecisionStatus, DepositStatus, LedgerEntry, StrategyStatus, Subagent, Withdrawal } from '@awa/core';
 
 /**
  * Says how long ago a moment was, the way a feed does.
@@ -153,6 +153,7 @@ export const DECISION_STATUS: Record<DecisionStatus, { label: string; tone: Tone
   awaiting_approval: { label: 'Needs approval', tone: 'amber' },
   approved: { label: 'Approved', tone: 'gain' },
   rejected: { label: 'Declined', tone: 'neutral' },
+  executing: { label: 'Executing on-chain', tone: 'amber' },
   executed: { label: 'Executed', tone: 'gain' },
   blocked: { label: 'Blocked', tone: 'loss' },
 };
@@ -181,9 +182,9 @@ export function isTransfer(entry: LedgerEntry): boolean {
   return entry.kind === 'allocation' || entry.kind === 'release';
 }
 
-/** Whether a ledger entry is a fee: what the agent spent on its work or its compute. */
+/** Whether a ledger entry is a fee: what the agent spent on its work or its compute, or a plan paid from the balance. */
 export function isFee(entry: LedgerEntry): boolean {
-  return entry.kind === 'expense' || entry.kind === 'compute';
+  return entry.kind === 'expense' || entry.kind === 'compute' || entry.kind === 'fee';
 }
 
 /**
@@ -197,4 +198,32 @@ export function duration(fromIso: string, toIso: string): string {
   const minutes = Math.floor(seconds / 60);
   if (minutes < 60) return `${minutes}m ${seconds % 60}s`;
   return `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
+}
+
+/** How each deposit status reads. */
+export const DEPOSIT_STATUS: Record<DepositStatus, { label: string; tone: Tone }> = {
+  awaiting_payment: { label: 'Waiting for payment', tone: 'violet' },
+  confirming: { label: 'Confirming', tone: 'amber' },
+  converting: { label: 'Converting', tone: 'amber' },
+  credited: { label: 'Credited', tone: 'gain' },
+  expired: { label: 'Expired', tone: 'neutral' },
+  failed: { label: 'Failed', tone: 'loss' },
+};
+
+/** How each withdrawal status reads. */
+export const WITHDRAWAL_STATUS: Record<Withdrawal['status'], { label: string; tone: Tone }> = {
+  pending: { label: 'Queued', tone: 'violet' },
+  sending: { label: 'Sending', tone: 'amber' },
+  sent: { label: 'Sent', tone: 'gain' },
+  failed: { label: 'Failed', tone: 'loss' },
+};
+
+/**
+ * Shortens an address or a transaction hash for a label, keeping both ends to compare by eye.
+ *
+ * @returns For example `0x8f3a…91c2`.
+ */
+export function shortHash(text: string, keep = 4): string {
+  const head = text.startsWith('0x') ? keep + 2 : keep;
+  return text.length <= head + keep + 1 ? text : `${text.slice(0, head)}…${text.slice(-keep)}`;
 }

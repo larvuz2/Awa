@@ -12,26 +12,24 @@
  *
  * It is built from the same tokens as the app rather than shown as an image, so it stays sharp at
  * every width and costs no download. Two things respond to the visitor: the panel's tabs, and the
- * decision's Approve and Decline, which play what the app does next (the executor publishes, the
- * evidence lands in the vault) so a visitor feels the approval step instead of reading about it.
+ * decision's Approve and Decline, which play what the app does next (the swap executes on-chain,
+ * its proof lands in the vault) so a visitor feels the approval step instead of reading about it.
  * The figures are an example in paper mode, and they are consistent with each other: what the risk
  * checks quote is what the panel shows, and they are worded the way the risk engine words them.
  * @module
  */
 import { DEFAULT_POLICY, formatUsd, type AgentState } from '@awa/core';
 import {
+  ArrowLeftRight,
   BadgeCheck,
   Check,
   Cpu,
   ImageIcon,
-  Landmark,
-  Megaphone,
+  PiggyBank,
   SendHorizontal,
   ShieldCheck,
-  ShoppingBag,
-  Target,
+  TrendingDown,
   TrendingUp,
-  Wrench,
   X,
 } from 'lucide-react';
 import { useEffect, useId, useState, type KeyboardEvent, type ReactNode } from 'react';
@@ -46,8 +44,8 @@ const TREASURY = { net: 104_782, available: 57_240, deployed: 7_542, protected: 
 /** The decision's figures, in cents, under the policy a new account starts with. */
 const DECISION = {
   amount: 6_400,
-  maxLoss: 4_000,
-  expected: 6_100,
+  maxLoss: 640,
+  expected: 380,
   compute: 42,
   autoApprove: DEFAULT_POLICY.autoApproveLimitCents,
   dailyLoss: DEFAULT_POLICY.dailyLossLimitCents,
@@ -64,12 +62,12 @@ const CHECKS: { name: string; detail: string }[] = [
 
 /** The money log in the panel, newest first. */
 const LOG: (MoneyEntry & { when: string })[] = [
-  { label: 'Budget template sold', source: 'Gumroad', cents: 1_200, status: 'verified', icon: ShoppingBag, when: '9m' },
-  { label: 'Spreadsheet cleanup', source: 'Freelance · awaiting payout', cents: 1_200, status: 'claimed', icon: Wrench, when: '22m' },
-  { label: 'Fed holds rates · settled', source: 'Prediction market', cents: 840, status: 'verified', icon: Target, when: '1h' },
+  { label: 'Savings interest', source: 'Digital-dollar savings · Base', cents: 142, status: 'verified', icon: PiggyBank, when: '9m' },
+  { label: 'ETH position up', source: 'Ether · not sold yet', cents: 860, status: 'claimed', icon: TrendingUp, when: '22m' },
+  { label: 'ETH swap closed', source: 'Ether · Base', cents: 1_240, status: 'verified', icon: ArrowLeftRight, when: '1h' },
   { label: 'Research · Market Scout', source: 'Agent compute', cents: -11, status: 'verified', icon: Cpu, when: '1h' },
-  { label: 'Index fund rebalance', source: 'Brokerage', cents: -312, status: 'verified', icon: Landmark, when: '3h' },
-  { label: 'Pin promotion test', source: 'Ads', cents: -600, status: 'verified', icon: Megaphone, when: '5h' },
+  { label: 'BTC swap closed', source: 'Bitcoin · Base', cents: -312, status: 'verified', icon: TrendingDown, when: '3h' },
+  { label: 'Vault interest', source: 'Digital-dollar savings · Base', cents: 96, status: 'verified', icon: PiggyBank, when: '5h' },
 ];
 
 /** Thirty days of net worth, in cents, ending at the treasury's net worth. */
@@ -132,7 +130,7 @@ function WindowBar({ state }: { state: AgentState }) {
       <span className="ml-2 flex min-w-0 items-center gap-2 text-[0.8rem] text-white/60">
         <AwaMark className="w-5 shrink-0 text-white" />
         <span className="truncate font-medium text-white/85">Principal agent</span>
-        <span className="hidden text-white/35 sm:inline">· wedding planners</span>
+        <span className="hidden text-white/35 sm:inline">· savings and Ether</span>
       </span>
       <span className="ml-auto flex items-center gap-2">
         <span className="hidden items-center gap-2 rounded-full bg-white/5 py-1 pr-2.5 pl-2 text-[0.7rem] text-white/70 ring-1 ring-white/8 sm:flex">
@@ -170,13 +168,13 @@ function Conversation({ approval, onDecide, state }: { approval: Approval; onDec
           <AgentAvatar motion="neural" />
           <p className="min-w-0">
             <span className="sr-only">Agent: </span>
-            Got it. Digital products cost little to test and pay out fast, so I’ll start there. Researching demand first.
+            Got it. Digital-dollar savings pay steady interest and can be withdrawn any time, so most of it starts there. I’ll look for an edge in Ether with the rest.
           </p>
         </li>
 
         <li className="space-y-2.5 pl-10">
-          <ToolRow done name="Research" arg="Etsy niche demand" result="14 sources · 3 niches with steady demand and dated listings" />
-          <ToolRow done name="Spawn" arg="Market Scout" result="researcher · scanning Gumroad and Etsy bestsellers" />
+          <ToolRow done name="Research" arg="USDC savings vaults on Base" result="4 audited vaults · 4.6% to 5.1% a year · withdraw any time" />
+          <ToolRow done name="Spawn" arg="Market Scout" result="researcher · reading Ether’s trend and funding rates" />
         </li>
 
         <li className="pl-10">
@@ -184,7 +182,7 @@ function Conversation({ approval, onDecide, state }: { approval: Approval; onDec
         </li>
 
         <li className="pl-10">
-          <ToolRow done name="Analyze" arg="wedding budget planner" result={`p=0.55 · expects ${formatUsd(DECISION.expected)} in 30 days · max loss ${formatUsd(DECISION.maxLoss)}`} />
+          <ToolRow done name="Analyze" arg="ETH swap on Base" result={`p=0.55 · expects ${formatUsd(DECISION.expected)} in 30 days · stop at −${formatUsd(DECISION.maxLoss)}`} />
         </li>
 
         <li className="pl-0 sm:pl-10">
@@ -195,16 +193,16 @@ function Conversation({ approval, onDecide, state }: { approval: Approval; onDec
           <li className="awa-arrive space-y-2.5 pl-10">
             <ToolRow
               done={approval === 'done'}
-              name="Publish"
-              arg="Gumroad listing"
-              result={approval === 'done' ? 'Listing live at $14 · screenshot saved to vault' : 'Executor is creating the listing…'}
+              name="Swap"
+              arg="USDC → ETH on Base"
+              result={approval === 'done' ? `Filled ${formatUsd(DECISION.amount)} · tx 0x8f3a…91c2 · proof saved to vault` : 'Executing on-chain…'}
             />
           </li>
         )}
         {approval === 'declined' && (
           <li className="awa-arrive flex gap-3">
             <AgentAvatar motion="neural" />
-            <p className="min-w-0">Understood — nothing was spent. I logged why and I’m looking for the next idea.</p>
+            <p className="min-w-0">Understood — nothing moved. The money stays in savings, and I logged why.</p>
           </li>
         )}
       </ol>
@@ -284,7 +282,7 @@ function SubagentCard() {
         </span>
       </div>
       <p className="mt-3 text-[0.82rem] leading-relaxed text-white/70">
-        Wedding budget planners sell for $9–$19 and the top listings look dated. A cleaner version takes about an hour of agent work to build.
+        Ether held its support three times this week and funding turned neutral. A small position with a tight stop has the edge; Bitcoin does not, yet.
       </p>
       <p className="mt-3 font-mono text-[0.7rem] text-white/40">2m 14s · 18 sources · {formatUsd(11)} compute</p>
     </div>
@@ -315,13 +313,13 @@ function DecisionCard({ approval, onDecide }: { approval: Approval; onDecide: (a
       </div>
       <div className="mt-2 flex items-start justify-between gap-4">
         <h4 id={titleId} className="text-[1rem] leading-snug font-semibold tracking-[-0.01em] text-white">
-          Launch a wedding budget planner on Gumroad
+          Buy {formatUsd(DECISION.amount)} of Ether on Base
         </h4>
         <p className="tabular shrink-0 text-[1.05rem] font-semibold text-white">{formatUsd(DECISION.amount)}</p>
       </div>
       <p className="mt-2 text-[0.82rem] leading-relaxed text-white/65">
-        Demand is steady and the competition looks dated. {formatUsd(DECISION.amount)} covers the listing and a one-week ad test; the ads stop early if nothing sells, so the
-        most it can lose is {formatUsd(DECISION.maxLoss)}.
+        A small position while the trend holds, swapped from digital dollars on Base. A stop sells it back to USDC 10% below the entry, so the most it can lose is{' '}
+        {formatUsd(DECISION.maxLoss)}.
       </p>
       <ul className="mt-3.5 grid gap-x-4 gap-y-2 sm:grid-cols-2">
         {CHECKS.map((c) => (
@@ -502,10 +500,10 @@ interface Specialist {
 }
 
 const SPECIALISTS: Specialist[] = [
-  { name: 'Market Scout', role: 'Researcher', task: 'Found 3 underserved planner niches', state: 'idle', status: 'Done' },
-  { name: 'Pricing Analyst', role: 'Analyst', task: 'Modeled a $14 price, 55% odds', state: 'idle', status: 'Done' },
-  { name: 'Listing Builder', role: 'Builder', task: 'Drafting the planner and its listing', state: 'researching', status: 'Working' },
-  { name: 'Risk Reviewer', role: 'Risk', task: 'Watching the ad test’s stop-loss', state: 'thinking', status: 'Watching' },
+  { name: 'Market Scout', role: 'Researcher', task: 'Read Ether’s trend and funding', state: 'idle', status: 'Done' },
+  { name: 'Yield Analyst', role: 'Analyst', task: 'Compared 4 USDC vaults on Base', state: 'idle', status: 'Done' },
+  { name: 'Executor', role: 'Executor', task: 'Sizing the swap within your limits', state: 'researching', status: 'Working' },
+  { name: 'Risk Reviewer', role: 'Risk', task: 'Watching the position’s stop', state: 'thinking', status: 'Watching' },
 ];
 
 /**
@@ -543,10 +541,10 @@ interface Evidence {
 }
 
 const EVIDENCE: Evidence[] = [
-  { title: 'Gumroad sale', detail: '+$12.00 · receipt', when: '9m', accent: 'from-gain/40' },
-  { title: 'Market settled', detail: '+$8.40 · confirmation', when: '1h', accent: 'from-violet/50' },
-  { title: 'Brokerage order', detail: '−$3.12 · fill report', when: '3h', accent: 'from-sunset/40' },
-  { title: 'Ad receipt', detail: '−$6.00 · invoice', when: '5h', accent: 'from-amber/40' },
+  { title: 'Savings interest', detail: '+$1.42 · on-chain', when: '9m', accent: 'from-gain/40' },
+  { title: 'ETH swap closed', detail: '+$12.40 · transaction', when: '1h', accent: 'from-violet/50' },
+  { title: 'BTC swap closed', detail: '−$3.12 · transaction', when: '3h', accent: 'from-sunset/40' },
+  { title: 'Vault deposit', detail: '$400.00 · transaction', when: '5h', accent: 'from-amber/40' },
 ];
 
 /**
@@ -556,7 +554,7 @@ const EVIDENCE: Evidence[] = [
  * @returns The tab's content.
  */
 function VaultTab({ approved }: { approved: boolean }) {
-  const items = approved ? [{ title: 'Listing published', detail: 'Gumroad · live at $14', when: 'now', accent: 'from-dawn/50' }, ...EVIDENCE.slice(0, 3)] : EVIDENCE;
+  const items = approved ? [{ title: 'ETH swap filled', detail: `${formatUsd(DECISION.amount)} · Base`, when: 'now', accent: 'from-dawn/50' }, ...EVIDENCE.slice(0, 3)] : EVIDENCE;
   return (
     <div>
       <ul className="grid grid-cols-2 gap-2.5">

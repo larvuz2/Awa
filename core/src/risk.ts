@@ -17,10 +17,25 @@
  * runs and still blocks, and one more joins them, the stop loss. While the result sits at or past
  * the stop loss no move runs at all, so YOLO mode cannot dig the hole deeper while the engine sells
  * back to cash ({@link stopLossHit}).
+ *
+ * Real money moves only through a venue the platform runs: a move of a live treasury whose strategy
+ * names no venue, or a venue the catalog does not list as live, fails the `Venue` check, so it is
+ * blocked before it can reach the user, let alone the chain. A strategy that names a venue on paper
+ * is held to the same catalog, so the demo never runs a venue that real money could not. A venue
+ * serves a category, and the policy's blocked categories block it like any strategy's own.
+ *
+ * Real money also needs a plan that allows it: on a live treasury whose plan is paper only, every
+ * move of capital fails the `Plan` check. Deposits stay open on any plan, so a user can fund the
+ * agent first and then pay for a live plan from the balance; until then the money waits in cash.
+ *
+ * Every figure comes from the treasury as derived, held cash included ({@link Treasury.heldCents}):
+ * an entry still waiting on the chain and a withdrawal custody has not sent are already out of
+ * `availableCents`, so a second move cannot spend the same dollar.
  * @module
  */
+import { CATALOG, venueById } from './catalog.ts';
 import { formatUsd } from './treasury.ts';
-import type { Cents, Decision, DecisionKind, RiskCheck, RiskPolicy, Strategy, Treasury } from './types.ts';
+import type { Cents, Decision, DecisionKind, Plan, RiskCheck, RiskPolicy, Strategy, Treasury } from './types.ts';
 
 /** A policy a new account starts with: conservative, paper money, approvals above $50. */
 export const DEFAULT_POLICY: RiskPolicy = {
@@ -61,7 +76,11 @@ export interface Proposal {
   kind: DecisionKind;
   title: string;
   rationale: string;
-  strategy?: Pick<Strategy, 'id' | 'category' | 'allocatedCents'>;
+  /**
+   * The strategy it moves capital into. `allocatedCents` includes what is already on its way in
+   * (entries `executing` at a venue), so the concentration limit counts them.
+   */
+  strategy?: Pick<Strategy, 'id' | 'category' | 'allocatedCents' | 'venue'>;
   amountCents?: Cents;
   expectedReturnCents?: Cents;
   maxLossCents?: Cents;
@@ -80,14 +99,28 @@ export interface Verdict {
 }
 
 /**
+ * The `Plan` check's words for a plan that runs paper money only.
+ *
+ * @returns For example "Starter runs paper money only; choose Pro or Max to let your agent work
+ *   with real money".
+ */
+export function paperOnlyDetail(plan: Pick<Plan, 'name'>): string {
+  const live = CATALOG.plans.filter((x) => x.live).map((x) => x.name);
+  const choose = live.length > 1 ? `${live.slice(0, -1).join(', ')} or ${live[live.length - 1]}` : (live[0] ?? 'a live plan');
+  return `${plan.name} runs paper money only; choose ${choose} to let your agent work with real money`;
+}
+
+/**
  * Runs every check on a proposal.
  *
  * @param p The proposal.
  * @param t The treasury now.
  * @param policy The user's policy.
+ * @param plan The plan the user is on now; a live treasury on a plan that is not `live` blocks
+ *   every move. Omitted, no plan check runs (for callers that check no plan, such as a paper demo).
  * @returns The checks and the status they lead to.
  */
-export function evaluate(p: Proposal, t: Treasury, policy: RiskPolicy): Verdict {
+export function evaluate(p: Proposal, t: Treasury, policy: RiskPolicy, plan?: Pick<Plan, 'name' | 'live'>): Verdict {
   const checks: RiskCheck[] = [];
   const amount = p.amountCents ?? 0;
   const moves = p.kind === 'allocate' || p.kind === 'execute' || p.kind === 'rebalance';
@@ -107,7 +140,7 @@ export function evaluate(p: Proposal, t: Treasury, policy: RiskPolicy): Verdict 
     });
     checks.push({
       name: 'Protected reserve',
-      passed: t.totalCents - t.deployedCents - amount >= t.protectedCents,
+      passed: t.totalCents - (t.heldCents ?? 0) - t.deployedCents - amount >= t.protectedCents,
       detail: `${formatUsd(t.protectedCents)} stays untouched`,
     });
     const maxLoss = p.maxLossCents ?? amount;
@@ -117,8 +150,28 @@ export function evaluate(p: Proposal, t: Treasury, policy: RiskPolicy): Verdict 
       detail: `worst case ${formatUsd(maxLoss)}, ${formatUsd(policy.dailyLossLimitCents + Math.min(0, t.todayPnlCents))} left today`,
     });
   }
+  if (moves && t.mode === 'live' && plan) {
+    checks.push({ name: 'Plan', passed: plan.live, detail: plan.live ? `${plan.name} runs real money` : paperOnlyDetail(plan) });
+  }
+  const venueId = p.strategy?.venue;
+  const venue = venueId ? venueById(venueId) : undefined;
+  if (moves && (t.mode === 'live' || venueId !== undefined)) {
+    checks.push({
+      name: 'Venue',
+      passed: venue?.status === 'live',
+      detail: !venueId
+        ? 'real money moves only through a venue, and this strategy names none'
+        : !venue
+          ? `${venueId} is not a venue AWA runs`
+          : venue.status !== 'live'
+            ? `${venue.name} is not live yet`
+            : `through ${venue.name}`,
+    });
+  }
   if (p.strategy && policy.blockedCategories.includes(p.strategy.category)) {
     checks.push({ name: 'Allowed category', passed: false, detail: `${p.strategy.category} is blocked by your policy` });
+  } else if (venue && policy.blockedCategories.includes(String(venue.category))) {
+    checks.push({ name: 'Allowed category', passed: false, detail: `${venue.name} serves ${venue.category}, which your policy blocks` });
   }
   if (p.computeCostCents !== undefined) {
     const left = policy.monthlyComputeBudgetCents - t.computeSpentCents;

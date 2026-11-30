@@ -14,6 +14,7 @@ import { formatUsd } from '../treasury.ts';
 import { Engine } from './engine.ts';
 import { MemoryStore } from './memory-store.ts';
 import { ScriptedRuntime, routeIntent } from './scripted-runtime.ts';
+import { SimulatedGateway } from './simulated-gateway.ts';
 
 function make(seed = 7): Engine {
   let t = Date.parse('2026-11-28T09:00:00Z');
@@ -124,5 +125,31 @@ describe('ScriptedRuntime', () => {
     await engine.approve('u', pending?.id ?? '');
     await engine.idle('u');
     expect(engine.snapshot('u').messages.at(-1)?.text).toMatch(/Thanks, done/);
+  });
+
+  test('a live cycle parks idle cash in savings and proposes only through venues, in plain words', async () => {
+    let t = Date.parse('2026-11-28T09:00:00Z');
+    const clock = (): Date => new Date((t += 1000));
+    const gateway = new SimulatedGateway({ clock: () => new Date(t) });
+    const engine = new Engine({ store: new MemoryStore(), runtime: new ScriptedRuntime({ speed: 0, seed: 7 }), clock, incomeFlashMs: 0, gateway });
+    await engine.workspace('u');
+    await engine.setPlan('u', 'pro', 'active');
+    await engine.deposit('u', 100_000, 'live_1', { live: true });
+    for (let i = 0; i < 3; i++) await engine.wake('u', 'schedule', 'wake');
+    let s = engine.snapshot('u');
+    const live = s.strategies.filter((x) => x.status !== 'retired');
+    expect(live.length).toBeGreaterThan(0);
+    expect(live.every((x) => x.venue !== undefined)).toBe(true);
+    expect(live.some((x) => x.venue === 'usdc-yield')).toBe(true);
+    expect(s.messages.some((m) => m.role === 'agent' && /digital-dollar savings/.test(m.text))).toBe(true);
+    for (const d of s.decisions.filter((x) => x.status === 'awaiting_approval' && x.kind === 'allocate')) await engine.approve('u', d.id);
+    await engine.idle('u');
+    s = engine.snapshot('u');
+    const fills = s.ledger.filter((e) => e.kind === 'allocation' && e.mode === 'live');
+    expect(fills.length).toBeGreaterThan(0);
+    expect(fills.every((e) => e.tx !== undefined)).toBe(true);
+    await engine.sendMessage('u', 'what are you working on');
+    await engine.idle('u');
+    expect(engine.snapshot('u').messages.at(-1)?.done).toBe(true);
   });
 });

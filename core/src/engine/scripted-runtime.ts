@@ -23,16 +23,25 @@
  * with an analyst, propose, let the risk engine validate, execute, and schedule the next wake. An
  * `approval` turn confirms what the user's approval executed.
  *
+ * It works through the venues the way the real agent is told to: idle cash goes to digital-dollar
+ * savings first, Ether and Bitcoin only as small positions with a stated stop, and on a live
+ * treasury it proposes nothing that does not run through a venue. It says so in plain words
+ * ("savings", "a small Ether position"), and it narrates a live move as on its way until the chain
+ * confirms the fill, because that is all the engine has recorded.
+ *
  * `speed` scales every pause: 1 paces a turn like a person reading along (a cycle takes about
  * twenty seconds), 0 runs it instantly for tests. Every pause respects the turn's abort signal, so
  * pausing the agent stops it mid-sentence; the turn then throws a {@link TurnAbortedError} with what
  * it had spent.
  * @module
  */
+import { venueById } from '../catalog.ts';
+import { paperOnlyDetail } from '../risk.ts';
 import { formatUsd } from '../treasury.ts';
 import type { Decision, Strategy, SubagentRole, Subagent, WorkspaceSnapshot } from '../types.ts';
 import { TurnAbortedError, type AgentRuntime, type ToolResult, type Turn, type TurnContext } from './contract.ts';
 import { OPPORTUNITIES, matchScore, opportunityByName, type Opportunity } from './opportunities.ts';
+import { planOf } from './ops.ts';
 import { createRng, type Rng } from './rng.ts';
 import { verifiedPnl } from './tools.ts';
 
@@ -322,7 +331,7 @@ export class ScriptedRuntime implements AgentRuntime {
     if (v.settlements === 0) {
       await p.say(
         `Nothing verified yet. The treasury is ${usd(t.totalCents)}${t.deployedCents > 0 ? `, with ${usd(t.deployedCents)} deployed and waiting for its first settlements` : ''}. ` +
-          `I only count money the paper market or a connector has confirmed, so you'll see the first numbers in the money log as positions settle.`,
+          `I only count money the paper market or a venue on-chain has confirmed, so you'll see the first numbers in the money log as positions settle.`,
       );
       if (t.deployedCents === 0) await p.say(`Want me to run a discovery cycle and put some of the ${usd(t.availableCents)} available to work?`);
       return;
@@ -332,7 +341,7 @@ export class ScriptedRuntime implements AgentRuntime {
       `**${signed(t.netPnlCents)}** so far (${ret >= 0 ? '+' : ''}${(ret * 100).toFixed(1)}% on ${usd(t.contributedCents)}), and the treasury stands at **${usd(t.totalCents)}**. Today: ${signed(t.todayPnlCents)}.`,
     );
     await p.say(
-      `That's all verified: ${v.settlements} settlements from the paper market, ${usd(v.incomeCents)} of income against ${usd(v.lossCents)} of losses and costs, and ${usd(v.computeCents)} of my own compute.`,
+      `That's all verified: ${v.settlements} settlements ${t.mode === 'live' ? 'confirmed on-chain' : 'from the paper market'}, ${usd(v.incomeCents)} of income against ${usd(v.lossCents)} of losses and costs, and ${usd(v.computeCents)} of my own compute.`,
     );
     const ranked = s.strategies
       .filter((x) => (x.trials ?? 0) > 0)
@@ -354,7 +363,8 @@ export class ScriptedRuntime implements AgentRuntime {
     const active = s.strategies.filter((x) => x.status === 'active');
     const researching = s.strategies.filter((x) => ['discovered', 'researching', 'simulating'].includes(x.status));
     const pending = s.decisions.filter((d) => d.status === 'awaiting_approval');
-    if (active.length === 0 && researching.length === 0) {
+    const moving = s.decisions.filter((d) => d.status === 'executing');
+    if (active.length === 0 && researching.length === 0 && moving.length === 0) {
       await p.say(`Nothing running yet: ${usd(s.treasury.availableCents)} is available and ${usd(s.treasury.protectedCents)} protected. I'll start a discovery cycle now.`);
       return this.cycle(p, 'message');
     }
@@ -363,6 +373,9 @@ export class ScriptedRuntime implements AgentRuntime {
         (x) => `- **${x.name}**: ${usd(x.allocatedCents)} deployed, ${x.trials ? `${signed(x.realizedRevenueCents - x.realizedExpensesCents)} realized over ${settlements(x.trials)}` : 'no settlements yet'}`,
       );
       await p.say(`Running ${active.length} strateg${active.length === 1 ? 'y' : 'ies'} with ${usd(s.treasury.deployedCents)} deployed:\n${lines.join('\n')}`);
+    }
+    if (moving.length > 0) {
+      await p.say(`On its way on-chain: ${moving.map((d) => `“${d.title}”`).join(', ')}. It shows in the money log once the chain confirms it.`);
     }
     if (researching.length > 0) await p.say(`In research: ${researching.map((x) => x.name).join(', ')}.`);
     const recent = s.subagents.slice(-3).reverse();
@@ -427,11 +440,14 @@ export class ScriptedRuntime implements AgentRuntime {
       await p.say(
         `There's nothing to withdraw yet: this treasury is paper capital, simulated money that proves the strategies first. Of the ${usd(t.totalCents)}, ${signed(t.netPnlCents)} is verified paper result.`,
       );
-      await p.say(`When you move to a live plan and connect your bank in Connectors, withdrawals go through Billing, and you start them, not me. I can't send money out of the treasury.`);
+      await p.say(
+        `Once you fund me with a real deposit (USDC, ETH, BTC, and more, all settled to digital dollars in my own account on Base), the treasury goes live, and you can withdraw USDC to your own address from your wallet. You start withdrawals, not me: I can't send money out of the treasury.`,
+      );
       return;
     }
+    const outside = t.totalCents - t.deployedCents - (t.heldCents ?? 0);
     await p.say(
-      `You can withdraw up to ${usd(t.availableCents)} of available cash from Billing; I can't send money out myself. ${usd(t.deployedCents)} is deployed: if you want more out, tell me which strategies to release and I'll propose it.`,
+      `You can withdraw up to ${usd(Math.max(0, outside))} as USDC to your own address from your wallet; I can't send money out myself. ${usd(t.deployedCents)} is in venues: if you want more out, tell me which positions to sell and I'll propose it.`,
     );
   }
 
@@ -464,7 +480,7 @@ export class ScriptedRuntime implements AgentRuntime {
       `${greeting ? 'Hi! ' : ''}Here's where things stand: ${usd(t.totalCents)} in the treasury (${signed(t.netPnlCents)} verified), ${active} active strateg${active === 1 ? 'y' : 'ies'}, ${usd(t.availableCents)} available to deploy.`,
     );
     await p.say(
-      `I can run a discovery cycle right now: research opportunities, size them against your policy, and execute the small ones. Say "find opportunities", or name a theme like "Notion templates", "prediction markets", or "freelance work".`,
+      `I can run a discovery cycle right now: research opportunities, size them against your policy, and execute the small ones. Say "find opportunities", or name a theme like "digital-dollar savings", "Ether", "Notion templates", or "freelance work".`,
     );
   }
 
@@ -482,8 +498,9 @@ export class ScriptedRuntime implements AgentRuntime {
       await p.say(`Thanks. Your new limits are in force; I'll size my next proposals against them.`);
       return;
     }
+    const where = st && s.treasury.mode === 'live' ? `its venue marks it on every check` : 'the paper market starts settling it on the next ticks';
     await p.say(
-      `Thanks, done: **${d.title}**.${st ? ` ${usd(st.allocatedCents)} is now deployed in ${st.name}; the paper market starts settling it on the next ticks.` : ''}${d.maxLossCents ? ` The worst case stays bounded at ${usd(d.maxLossCents)}.` : ''}`,
+      `Thanks, done: **${d.title}**.${st ? ` ${usd(st.allocatedCents)} is now deployed in ${st.name}; ${where}.` : ''}${d.maxLossCents ? ` The worst case stays bounded at ${usd(d.maxLossCents)}.` : ''}`,
     );
     const o = st ? opportunityByName(st.name) : undefined;
     if (o?.maker && d.status === 'executed') {
@@ -549,6 +566,17 @@ export class ScriptedRuntime implements AgentRuntime {
     const pending = s.decisions.filter((d) => d.status === 'awaiting_approval');
     if (pending.length > 0) await p.say(`Still waiting on your approval: ${pending.map((d) => `“${d.title}”`).join(', ')}.`);
 
+    const plan = planOf(s);
+    if (s.treasury.mode === 'live' && !plan.live) {
+      const line = paperOnlyDetail(plan);
+      if (!s.messages.some((m) => m.role === 'agent' && m.text.includes(line))) {
+        await p.say(`${line}. Your ${usd(t.totalCents)} waits in cash, untouched, until you do; you can pay for a plan from the balance.`);
+      } else {
+        await p.say(`Your money stays in cash: the ${plan.name} plan runs paper money only, so I'm not proposing anything.`);
+      }
+      return this.sleepUntilNext(p);
+    }
+
     s = p.snap();
     const cap = Math.floor(s.treasury.totalCents * s.policy.maxStrategyFraction);
     const room = Math.min(cap, s.treasury.availableCents);
@@ -568,10 +596,19 @@ export class ScriptedRuntime implements AgentRuntime {
             : undefined;
     if (hold) await p.say(`${hold} I'll still research, so the next good idea is ready when there's room.`);
 
+    // Idle cash earns its keep first: with no savings position, the scan looks for one.
+    const saving = s.strategies.some((x) => x.venue && venueById(x.venue)?.kind === 'yield' && ['active', 'awaiting_approval'].includes(x.status));
+    const savingsOpen = venueById('usdc-yield')?.status === 'live' && !s.policy.blockedCategories.includes('yield');
+    let scan = focus;
+    if (!scan && !hold && !saving && savingsOpen && s.treasury.availableCents >= 10_000) {
+      scan = 'idle cash savings';
+      await p.say(`${usd(s.treasury.availableCents)} is sitting idle. Before anything riskier, I'll see about parking part of it in digital-dollar savings.`);
+    }
+
     // Research: a scout and a risk officer in parallel.
     p.state('researching');
     await p.say(`Researching new opportunities.`);
-    const found = await p.call('discover_opportunities', { focus: focus?.slice(0, 120), count: 3 });
+    const found = await p.call('discover_opportunities', { focus: scan?.slice(0, 120), count: 3 });
     const candidates = candidatesOf(found.data);
     if (candidates.length === 0) {
       await p.say(`The board has nothing new your policy allows. I'll check again next cycle.`);
@@ -609,6 +646,7 @@ export class ScriptedRuntime implements AgentRuntime {
       await analyst.activity(`Modeling ${o.name}: p ${pct(o.probabilityOfSuccess)}, ${usd(o.expectedReturnCents)} up, ${usd(o.maxLossCents)} worst case`);
       const reg = await p.call('register_opportunity', {
         name: o.name,
+        ...(o.venue ? { venue: o.venue } : {}),
         category: String(o.category),
         hypothesis: o.hypothesis,
         expectedReturnCents: o.expectedReturnCents,
@@ -646,7 +684,8 @@ export class ScriptedRuntime implements AgentRuntime {
       const compounded = waiting < 2 && room >= 1_000 && (await this.compound(p));
       if (!compounded) await p.say(`Queued ${go.map((e) => e.o.name).join(' and ')} for when capital frees up.`);
     } else {
-      const picks = go.slice(0, this.rng.chance(0.35) ? 2 : 1);
+      const parking = scan !== focus;
+      const picks = go.slice(0, parking || this.rng.chance(0.35) ? 2 : 1);
       for (const e of picks) await this.place(p, e);
     }
 
@@ -710,6 +749,13 @@ export class ScriptedRuntime implements AgentRuntime {
     });
     const d = this.decisionFrom(p, r);
     if (!d) return;
+    const venue = e.o.venue ? venueById(e.o.venue) : undefined;
+    if (d.status === 'executing') {
+      await p.say(
+        `**On its way:** ${usd(amount)} into ${venue?.name ?? e.o.name}${d.autopilot ? ' in YOLO mode, without asking,' : ''} after all ${d.checks.length} risk checks passed. It counts once the chain confirms the fill. Worst case ${usd(Math.min(e.o.maxLossCents, amount))}: ${e.o.stop}.`,
+      );
+      return;
+    }
     if (d.status === 'executed') {
       await p.say(
         d.autopilot
@@ -723,7 +769,9 @@ export class ScriptedRuntime implements AgentRuntime {
       }
     } else if (d.status === 'awaiting_approval') {
       await p.say(
-        `**Needs your approval:** ${usd(amount)} into ${e.o.name} is above your ${usd(s.policy.autoApproveLimitCents)} auto-approve limit. Every risk check passed; it's in Decisions with the details.`,
+        s.treasury.mode === 'live'
+          ? `**Needs your approval:** ${usd(amount)} of real money into ${venue?.name ?? e.o.name}. Every risk check passed; it's in Decisions with the details, and nothing moves until you say yes.`
+          : `**Needs your approval:** ${usd(amount)} into ${e.o.name} is above your ${usd(s.policy.autoApproveLimitCents)} auto-approve limit. Every risk check passed; it's in Decisions with the details.`,
       );
     } else {
       const failed = d.checks.filter((c) => !c.passed);
@@ -760,7 +808,8 @@ export class ScriptedRuntime implements AgentRuntime {
       confidence: best.x.probabilityOfSuccess,
     });
     const d = this.decisionFrom(p, r);
-    if (d?.status === 'executed') await p.say(`**Executed:** ${usd(amount)} more into ${best.x.name}, within your auto-approve limit.`);
+    if (d?.status === 'executing') await p.say(`**On its way:** ${usd(amount)} more into ${best.x.name}; it counts once the chain confirms it.`);
+    else if (d?.status === 'executed') await p.say(`**Executed:** ${usd(amount)} more into ${best.x.name}, within your auto-approve limit.`);
     else if (d?.status === 'awaiting_approval') await p.say(`**Needs your approval:** adding ${usd(amount)} to ${best.x.name}.`);
     else if (d) await p.say(`**Blocked:** ${d.checks.filter((c) => !c.passed).map((c) => c.name).join(', ')}. Nothing moved.`);
     return true;

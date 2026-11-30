@@ -134,7 +134,7 @@ export function Composer({ onSent }: { onSent?: () => void }) {
         )}
       </div>
       <p className="mt-2 hidden text-center text-[11px] text-mist/25 sm:block">
-        Enter to send · Shift+Enter for a new line{client.mode === 'demo' ? ' · Demo agent with paper money' : ' · Your agent proposes; the risk engine and you decide'}
+        Enter to send · Shift+Enter for a new line{client.mode === 'demo' ? ' · Demo agent, simulated money' : ' · Your agent proposes; the risk engine and you decide'}
       </p>
     </div>
   );

@@ -5,8 +5,9 @@
  */
 
 /**
- * The Stripe webhook, signed the way Stripe signs it, with no network: what a paid deposit and a
- * changed subscription do to the workspace, and that a delivery repeated changes nothing.
+ * The Stripe webhook, signed the way Stripe signs it, with no network: what a changed subscription
+ * does to the workspace, that a one-time payment credits nothing, and that a delivery repeated
+ * changes nothing.
  * @module
  */
 import Stripe from 'stripe';
@@ -44,7 +45,7 @@ async function deliver(p: ControlPlane, event: Record<string, unknown>) {
   });
 }
 
-/** A completed deposit Checkout Session. */
+/** A completed one-time payment Checkout Session, of the kind Stripe deposits used to be. */
 function depositSession(overrides: Record<string, unknown> = {}): Record<string, unknown> {
   return {
     id: 'cs_test_deposit_1',
@@ -74,42 +75,15 @@ function subscription(status: string, lookupKey: string): Record<string, unknown
 }
 
 describe('the Stripe webhook', () => {
-  test('a paid deposit takes the treasury live and credits the amount Stripe collected, once, however often it is delivered', async () => {
+  test('a paid one-time Checkout Session credits nothing: Stripe bills plans, never funds the treasury', async () => {
     const p = await billingPlane();
-    const before = p.engine.snapshot('local').treasury.totalCents;
-    const event = { id: 'evt_dep_1', type: 'checkout.session.completed', data: { object: depositSession() } };
-
-    const first = await deliver(p, event);
-    expect(first.statusCode).toBe(200);
-    expect(JSON.parse(first.body)).toEqual({ received: true });
-    const again = await deliver(p, { ...event, id: 'evt_dep_1_retry' });
-    expect(again.statusCode).toBe(200);
-
-    const s = p.engine.snapshot('local');
-    expect(before).toBeGreaterThan(0);
-    expect(s.treasury).toMatchObject({ mode: 'live', totalCents: 2_500, contributedCents: 2_500 });
-    const deposits = s.ledger.filter((e) => e.kind === 'deposit' && e.id === 'dep_cs_test_deposit_1');
-    expect(deposits).toHaveLength(1);
-    expect(deposits[0]?.verified).toBe(true);
-    expect(await p.store.listInvoices('local')).toEqual([expect.objectContaining({ id: 'cs_test_deposit_1', amountCents: 2_500, status: 'paid' })]);
-    expect(await p.store.userForStripeCustomer('cus_test_1')).toBe('local');
-  });
-
-  test('an unpaid deposit credits nothing until its payment succeeds', async () => {
-    const p = await billingPlane();
-    const before = p.engine.snapshot('local').treasury.totalCents;
-    await deliver(p, { id: 'evt_a', type: 'checkout.session.completed', data: { object: depositSession({ payment_status: 'unpaid' }) } });
-    expect(p.engine.snapshot('local').treasury.totalCents).toBe(before);
-    await deliver(p, { id: 'evt_b', type: 'checkout.session.async_payment_succeeded', data: { object: depositSession() } });
-    expect(p.engine.snapshot('local').treasury).toMatchObject({ mode: 'live', totalCents: 2_500 });
-  });
-
-  test('a deposit in another currency is ignored', async () => {
-    const p = await billingPlane();
-    const before = p.engine.snapshot('local').treasury.totalCents;
-    const res = await deliver(p, { id: 'evt_eur', type: 'checkout.session.completed', data: { object: depositSession({ currency: 'eur' }) } });
+    const before = p.engine.snapshot('local');
+    const res = await deliver(p, { id: 'evt_dep_1', type: 'checkout.session.completed', data: { object: depositSession() } });
     expect(res.statusCode).toBe(200);
-    expect(p.engine.snapshot('local').treasury.totalCents).toBe(before);
+    const after = p.engine.snapshot('local');
+    expect(after.treasury).toEqual(before.treasury);
+    expect(after.ledger.filter((e) => e.kind === 'deposit')).toHaveLength(before.ledger.filter((e) => e.kind === 'deposit').length);
+    expect(await p.store.listInvoices('local')).toEqual([]);
   });
 
   test('a subscription update sets the plan, and its deletion returns the user to Starter', async () => {

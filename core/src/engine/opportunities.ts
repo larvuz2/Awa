@@ -14,9 +14,14 @@
  * resale floor). Returns are per cycle of the paper market, so the edge `p·return − (1−p)·loss`
  * is what a strategy earns there on average, and a few are deliberately thin so the agent has
  * something to decline.
+ *
+ * The entries that name a `venue` are the ones real money can run: parking idle cash in
+ * digital-dollar savings, and small Ether and Bitcoin positions with a stop. A live treasury is
+ * offered only those; on paper they run on the paper market's simulation of the venue, so the demo
+ * shows the same plan the live agent follows.
  * @module
  */
-import type { Cents, StrategyCategory } from '../types.ts';
+import type { Cents, StrategyCategory, VenueId } from '../types.ts';
 import type { ScreenshotVariant } from './art.ts';
 
 /** A role a specialist on this opportunity plays. */
@@ -30,8 +35,10 @@ export interface Opportunity {
   hypothesis: string;
   /** Where it was found, as the scout says it. */
   source: string;
-  /** The connector that would run it live. */
-  connector: string;
+  /** The connector that would run it outside a venue, for an entry that names none. */
+  connector?: string;
+  /** The venue it runs through, which is what lets real money run it. */
+  venue?: VenueId;
   /** Suggested stake. */
   stakeCents: Cents;
   expectedReturnCents: Cents;
@@ -51,6 +58,72 @@ export interface Opportunity {
 
 /** The board. */
 export const OPPORTUNITIES: readonly Opportunity[] = [
+  {
+    key: 'usdc-savings',
+    name: 'Idle cash in digital-dollar savings',
+    category: 'yield',
+    venue: 'usdc-yield',
+    hypothesis: 'Cash waiting between strategies earns about 5% a year in audited USDC savings vaults on Base, and comes back any time.',
+    source: 'On-chain savings vaults, Base',
+    stakeCents: 15_000,
+    expectedReturnCents: 300,
+    maxLossCents: 60,
+    probabilityOfSuccess: 0.97,
+    stop: 'withdrawable any time; out if the vault rate drops under 3%',
+    evidence: {
+      variant: 'dashboard',
+      host: 'vaults.base/usdc',
+      title: 'USDC savings vaults on Base, 7-day rate',
+      figure: '5.1%',
+      lines: ['7-day rate', 'Vault deposits', 'Audits on file'],
+    },
+    scouting: ['Comparing USDC savings vaults on Base', 'The audited vaults pay 4.6–5.4% a year', 'Deposits and withdrawals settle in one block'],
+    keywords: ['yield', 'safe', 'cash', 'savings', 'interest', 'park', 'usdc', 'dollar', 'stable'],
+  },
+  {
+    key: 'eth-swing',
+    name: 'Small Ether position with a stop',
+    category: 'markets',
+    venue: 'swap-eth',
+    hypothesis: 'Ether has held its 30-day trend with funding near flat; a small position with a 12% stop takes part of the move without betting the treasury.',
+    source: 'ETH/USDC on Base',
+    stakeCents: 4_000,
+    expectedReturnCents: 900,
+    maxLossCents: 500,
+    probabilityOfSuccess: 0.52,
+    stop: 'sold back to USDC 12% below entry',
+    evidence: {
+      variant: 'market',
+      host: 'markets.base/eth-usdc',
+      title: 'ETH/USDC, 30 days',
+      figure: '+4.2%',
+      lines: ['30-day trend', 'Funding rate', 'Pool depth $48M'],
+    },
+    scouting: ['Reading the ETH/USDC pools on Base', 'Ether is 4.2% above its 30-day average', 'Pool depth keeps a $40 swap under 0.05% slippage'],
+    keywords: ['ether', 'eth', 'crypto', 'swap', 'market', 'trading', 'invest'],
+  },
+  {
+    key: 'btc-swing',
+    name: 'Small Bitcoin position with a stop',
+    category: 'markets',
+    venue: 'swap-btc',
+    hypothesis: 'Bitcoin swings less than Ether; a small cbBTC position with a 10% stop is a measured way to hold some of it.',
+    source: 'cbBTC/USDC on Base',
+    stakeCents: 4_000,
+    expectedReturnCents: 700,
+    maxLossCents: 400,
+    probabilityOfSuccess: 0.54,
+    stop: 'sold back to USDC 10% below entry',
+    evidence: {
+      variant: 'market',
+      host: 'markets.base/cbbtc-usdc',
+      title: 'cbBTC/USDC, 30 days',
+      figure: '+2.8%',
+      lines: ['30-day trend', 'Realized volatility', 'Pool depth $61M'],
+    },
+    scouting: ['Reading the cbBTC/USDC pools on Base', 'Bitcoin is 2.8% above its 30-day average with lower volatility than Ether', 'A $40 swap moves the pool by under 0.03%'],
+    keywords: ['bitcoin', 'btc', 'crypto', 'swap', 'market', 'trading', 'invest'],
+  },
   {
     key: 'notion-budget',
     name: 'Notion budget planner template',
@@ -185,28 +258,6 @@ export const OPPORTUNITIES: readonly Opportunity[] = [
     },
     scouting: ['Reading culture markets', 'Presale tracking is 12% ahead of comparable releases', 'Market 38¢ against a 47% estimate'],
     keywords: ['prediction', 'market', 'movie', 'box office', 'bet', 'event'],
-  },
-  {
-    key: 'tbill-parking',
-    name: 'Idle cash in a Treasury-bill ETF',
-    category: 'yield',
-    hypothesis: 'Cash waiting between strategies earns about 4.3% a year in short Treasury bills at almost no risk.',
-    source: 'Brokerage cash options',
-    connector: 'brokerage',
-    stakeCents: 15_000,
-    expectedReturnCents: 250,
-    maxLossCents: 80,
-    probabilityOfSuccess: 0.96,
-    stop: 'sell on any day the spread widens past 0.1%',
-    evidence: {
-      variant: 'dashboard',
-      host: 'broker.example/etf/tbill',
-      title: 'Short T-bill ETF, 30-day yield',
-      figure: '4.3%',
-      lines: ['30-day yield', 'Avg. maturity (days)', 'Expense ratio'],
-    },
-    scouting: ['Comparing cash parking options', 'Short T-bill ETFs yield 4.3% with daily liquidity', 'Expense ratio 0.03%'],
-    keywords: ['yield', 'safe', 'cash', 'treasury', 'index', 'interest', 'park'],
   },
   {
     key: 'keyboard-arb',

@@ -7,15 +7,16 @@
 /**
  * The landing page, section by section, ordered for the question a visitor asks first: what will
  * my agent earn and what does it work on? So the hero's live earnings card and the app itself come
- * before how it works, then the safety rules, what it can do, pricing, the open-source project, the
- * questions, and the closing call to action.
+ * before how it works, then how you fund it (crypto in, digital dollars in the agent's own account,
+ * withdraw any time), the safety rules, where the agent works, pricing, the open-source project,
+ * the questions, and the closing call to action.
  * @module
  */
 import { Alive } from './sections/Alive.tsx';
-import { Capabilities } from './sections/Capabilities.tsx';
 import { Demo } from './sections/Demo.tsx';
 import { Faq } from './sections/Faq.tsx';
 import { FinalCta } from './sections/FinalCta.tsx';
+import { Funding } from './sections/Funding.tsx';
 import { Footer } from './sections/Footer.tsx';
 import { Hero } from './sections/Hero.tsx';
 import { HowItWorks } from './sections/HowItWorks.tsx';
@@ -24,6 +25,7 @@ import { OpenSource } from './sections/OpenSource.tsx';
 import { Pricing } from './sections/Pricing.tsx';
 import { ProofStrip } from './sections/ProofStrip.tsx';
 import { Safety } from './sections/Safety.tsx';
+import { Venues } from './sections/Venues.tsx';
 
 /**
  * Renders the whole landing page.
@@ -46,8 +48,9 @@ export function Landing() {
         <Demo />
         <Alive />
         <HowItWorks />
+        <Funding />
         <Safety />
-        <Capabilities />
+        <Venues />
         <Pricing />
         <OpenSource />
         <Faq />

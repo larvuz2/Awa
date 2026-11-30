@@ -68,6 +68,12 @@ describe('deriveTreasury', () => {
     expect(b.availableCents + b.deployedCents + b.protectedCents).toBe(b.totalCents);
   });
 
+  test('a fee lowers the total and leaves the result, today, the peak, and the drawdown alone', () => {
+    const t = deriveTreasury([entry('deposit', 100_000), entry('income', 1_000), entry('fee', -2_900)], { protectedFraction: 0 }, 'paper', NOW);
+    expect(t).toMatchObject({ totalCents: 98_100, contributedCents: 100_000, netPnlCents: 1_000, todayPnlCents: 1_000, peakPnlCents: 1_000, drawdownCents: 0, feesPaidCents: 2_900 });
+    expect(deriveTreasury([entry('deposit', 100)], { protectedFraction: 0 }, 'paper', NOW).feesPaidCents).toBeUndefined();
+  });
+
   test('the mode is carried through', () => {
     expect(deriveTreasury([], { protectedFraction: 0.4 }, 'live', NOW).mode).toBe('live');
   });

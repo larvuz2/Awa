@@ -7,7 +7,7 @@
 /**
  * The HTTP API: every route of `ROUTES` (`core/src/api.ts`), on Fastify.
  *
- * Every route but the health check, the Stripe webhook, and the cron route resolves the caller
+ * Every route but the health check, the two webhooks, and the cron route resolves the caller
  * from their bearer token first and acts on that user's workspace only; the event stream reads the
  * token from its `token` query parameter, since a browser's `EventSource` cannot send headers.
  * Bodies are parsed with Zod where they enter. Errors are JSON `{ error }`: a refusal the engine or
@@ -21,8 +21,13 @@
  * `seq` of the snapshot it loaded) for the same effect. A comment every 15 seconds keeps proxies and
  * load balancers from closing an idle stream.
  *
- * **The Stripe webhook** reads its body as raw bytes, in a scope of its own, since the signature is
- * over the exact bytes Stripe sent.
+ * **The webhooks** (Stripe's, and the deposit provider's at `POST /v1/crypto/webhook`) read their
+ * bodies as raw bytes, in a scope of their own, since each signature is over the exact bytes sent. A
+ * deposit notification whose signature does not verify is answered 401 before its body is read.
+ *
+ * **Money routes.** The wallet, deposits, withdrawals, and paying a plan from the balance are the
+ * user's own actions, through {@link CryptoRails}; no tool of the agent reaches them. Without
+ * custody they answer 501.
  *
  * **CORS** allows the site's origins (`AWA_SITE_URL`, comma-separated) and nothing else.
  * @module
@@ -35,6 +40,8 @@ import { CRON_SECRET_HEADER, EngineError, ROUTES, userPolicyPatchSchema, type Aw
 import { bearer, type AuthUser, type Authenticator } from './auth.ts';
 import type { Billing } from './billing.ts';
 import type { Mode } from './config.ts';
+import { SignatureError } from './crypto/provider.ts';
+import type { CryptoRails } from './crypto/rails.ts';
 import { HttpError, messageOf } from './errors.ts';
 import type { Scheduler } from './scheduler.ts';
 
@@ -46,6 +53,7 @@ export interface ServerDeps {
   engine: EngineApi;
   auth: Authenticator;
   billing: Billing;
+  rails: CryptoRails;
   scheduler: Pick<Scheduler, 'runOnce'>;
   mode: Mode;
   siteUrls: string[];
@@ -57,7 +65,16 @@ export interface ServerDeps {
 
 const messageBody = z.object({ text: z.string() });
 const checkoutBody = z.object({ planId: z.enum(['free', 'pro', 'max']) });
-const depositBody = z.object({ amountCents: z.number().int() });
+const createDepositBody = z.object({
+  asset: z.string().trim().min(1).max(16),
+  method: z.enum(['direct', 'invoice']),
+  amountCents: z.number().int().positive().max(100_000_000).optional(),
+});
+const createWithdrawalBody = z.object({
+  amountCents: z.number().int().positive(),
+  address: z.string().trim().min(1).max(100),
+  chain: z.enum(['base', 'base-sepolia']),
+});
 const idParams = z.object({ id: z.string().min(1).max(200) });
 const eventsQuery = z.object({ token: z.string().optional(), since: z.coerce.number().int().min(0).optional() });
 
@@ -94,7 +111,7 @@ function sameSecret(given: string | undefined, expected: string): boolean {
  * @returns The Fastify instance, for `listen` or `inject`.
  */
 export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
-  const { engine, auth, billing } = deps;
+  const { engine, auth, billing, rails } = deps;
   // Streams never go idle, so a shutdown closes every connection rather than wait on them; browsers reconnect with Last-Event-ID.
   const options = { trustProxy: true, forceCloseConnections: true, disableRequestLogging: true } as const;
   const app = deps.logger ? Fastify({ ...options, loggerInstance: deps.logger }) : Fastify({ ...options, logger: false });
@@ -121,6 +138,10 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
   });
 
   app.setErrorHandler((error: unknown, request, reply) => {
+    if (error instanceof SignatureError) {
+      void reply.status(401).send({ error: error.message } satisfies ErrorResponse);
+      return;
+    }
     if (error instanceof HttpError || error instanceof EngineError) {
       void reply.status(error.status).send({ error: error.message } satisfies ErrorResponse);
       return;
@@ -154,7 +175,14 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
 
   app.get(ROUTES.health, async (): Promise<HealthResponse> => ({
     ok: true,
-    mode: { runtime: deps.mode.runtime, store: deps.mode.store, billing: deps.mode.billing },
+    mode: {
+      runtime: deps.mode.runtime,
+      store: deps.mode.store,
+      billing: deps.mode.billing,
+      custody: deps.mode.custody,
+      deposits: deps.mode.deposits,
+      chain: deps.mode.chain,
+    },
   }));
 
   app.get(ROUTES.workspace, async (request) => {
@@ -268,20 +296,39 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
     return billing.checkout(user, parse(checkoutBody, request.body).planId);
   });
 
-  app.post(ROUTES.deposit, async (request) => {
-    const user = await billingUser(request);
-    return billing.deposit(user, parse(depositBody, request.body).amountCents);
+  app.post(ROUTES.portal, async (request) => billing.portal(await billingUser(request)));
+
+  app.post(ROUTES.payFromBalance, async (request) => {
+    const user = await caller(request);
+    return rails.payFromBalance(user.id, parse(checkoutBody, request.body).planId);
   });
 
-  app.post(ROUTES.portal, async (request) => billing.portal(await billingUser(request)));
+  app.get(ROUTES.wallet, async (request) => {
+    const user = await caller(request);
+    return rails.wallet(user.id);
+  });
+
+  app.post(ROUTES.deposits, async (request) => {
+    const user = await caller(request);
+    return rails.createDeposit(user.id, parse(createDepositBody, request.body));
+  });
+
+  app.post(ROUTES.withdrawals, async (request) => {
+    const user = await caller(request);
+    return rails.withdraw(user.id, parse(createWithdrawalBody, request.body));
+  });
 
   await app.register(async (raw) => {
     raw.removeAllContentTypeParsers();
-    raw.addContentTypeParser('*', { parseAs: 'buffer' }, (_request, body, done) => done(null, body));
+    raw.addContentTypeParser('*', { parseAs: 'buffer', bodyLimit: 256 * 1024 }, (_request, body, done) => done(null, body));
     raw.post(ROUTES.stripeWebhook, async (request) => {
       const body: unknown = request.body;
       const signature = request.headers['stripe-signature'];
       return billing.webhook(Buffer.isBuffer(body) ? body : Buffer.alloc(0), Array.isArray(signature) ? signature[0] : signature);
+    });
+    raw.post(ROUTES.cryptoWebhook, async (request) => {
+      const body: unknown = request.body;
+      return rails.notification(Buffer.isBuffer(body) ? body : Buffer.alloc(0), request.headers);
     });
   });
 

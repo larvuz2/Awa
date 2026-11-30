@@ -7,7 +7,7 @@
 /**
  * The workspace's layout, the shape of Claude Code: the conversation in the middle and the dynamic
  * panel on the right, on a desktop; on a phone (under 1024px), one view at a time with a bottom
- * tab bar of Chat, Earnings, Decisions, Agents, Library, and Connectors.
+ * tab bar of Chat, Earnings, Decisions, Agents, Library, and Settings.
  *
  * The panel can be dragged wider or narrower by its edge (360 to 640px) and hidden altogether;
  * both choices are remembered in this browser only, as a convenience. The tab signals

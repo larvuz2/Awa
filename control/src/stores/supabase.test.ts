@@ -11,7 +11,7 @@
  * @module
  */
 import { describe, expect, test } from 'vitest';
-import { Engine, ScriptedRuntime, applyEvent, type AwaEvent, type WorkspaceSnapshot } from '@awa/core';
+import { Engine, ScriptedRuntime, applyEvent, type AwaEvent, type AwaEventBody, type Strategy, type WorkspaceSnapshot } from '@awa/core';
 import { MemoryControlStore } from './memory.ts';
 import { SupabaseStore } from './supabase.ts';
 
@@ -45,6 +45,25 @@ function postgrest(rows: Record<string, unknown[]> = {}): { fetch: typeof fetch;
 }
 
 const quiet = { warn: () => {}, error: () => {} };
+
+/** A strategy record, for the tables test. */
+function strategyOf(at: string): Strategy {
+  return {
+    id: 'str_1',
+    name: 'Savings',
+    category: 'yield',
+    status: 'active',
+    hypothesis: 'USDC lent in a vault earns its rate.',
+    allocatedCents: 2_000,
+    expectedReturnCents: 10,
+    maxLossCents: 20,
+    probabilityOfSuccess: 0.9,
+    realizedRevenueCents: 0,
+    realizedExpensesCents: 0,
+    createdAt: at,
+    updatedAt: at,
+  };
+}
 
 /** A real workspace and a turn's events, from the engine on a memory store. */
 async function recordedTurn(): Promise<{ first: WorkspaceSnapshot; events: AwaEvent[]; last: WorkspaceSnapshot }> {
@@ -100,6 +119,44 @@ describe('the Supabase store', () => {
     expect(loaded?.treasury).toEqual(last.treasury);
     expect(loaded?.ledger.some((e) => e.id === 'dep_cs_test_1')).toBe(true);
     expect(loaded?.messages.some((m) => m.text === 'Status?')).toBe(true);
+  });
+
+  test('the wallet, deposits, withdrawals, a ledger entry’s transaction, and a strategy’s venue reach their tables, written before persist resolves', async () => {
+    const { first } = await recordedTurn();
+    const userId = first.profile.id;
+    const pg = postgrest();
+    const store = new SupabaseStore('https://db.example', 'service-role', quiet, pg.fetch);
+    const at = '2026-11-30T12:00:00.000Z';
+    const tx = { chain: 'base-sepolia' as const, hash: `0x${'ab'.repeat(32)}`, url: `https://sepolia.basescan.org/tx/0x${'ab'.repeat(32)}` };
+    const bodyList: AwaEventBody[] = [
+      { type: 'wallet.updated', wallet: { chain: 'base-sepolia', address: '0x9F663335Cd6Ad02a37B633602E98866CF944124d', custody: 'coinbase-cdp', createdAt: at } },
+      { type: 'deposit.updated', deposit: { id: 'dep_1', at, asset: 'USDC', method: 'direct', status: 'credited', creditedCents: 2_500, ref: `base-sepolia:${tx.hash}:0`, tx } },
+      { type: 'withdrawal.updated', withdrawal: { id: 'wd_1', at, amountCents: 1_000, address: '0x9F663335Cd6Ad02a37B633602E98866CF944124d', chain: 'base-sepolia', status: 'sent', tx } },
+      { type: 'ledger.entry', entry: { id: 'led_1', at, kind: 'deposit', amountCents: 2_500, description: 'Deposit', verified: true, mode: 'live', tx } },
+      { type: 'strategy.updated', strategy: { ...strategyOf(at), venue: 'usdc-yield' } },
+    ];
+    const bodies: AwaEvent[] = bodyList.map((e, i) => ({ ...e, seq: 100 + i, at }));
+    let snapshot = first;
+    for (const e of bodies) {
+      snapshot = { ...applyEvent(snapshot, e), seq: e.seq };
+      await store.persist(userId, e, snapshot);
+      expect(pg.requests.some((r) => r.table === 'events' && Array.isArray(r.body) && r.body.some((row: { seq: number }) => row.seq === e.seq))).toBe(true);
+    }
+    const rowOf = (table: string): unknown => pg.requests.filter((r) => r.table === table).flatMap((r) => (Array.isArray(r.body) ? r.body : [r.body]))[0];
+    expect(rowOf('wallets')).toMatchObject({ user_id: userId, chain: 'base-sepolia', custody: 'coinbase-cdp' });
+    expect(rowOf('deposits')).toMatchObject({ id: 'dep_1', status: 'credited', credited_cents: 2_500, tx });
+    expect(rowOf('withdrawals')).toMatchObject({ id: 'wd_1', status: 'sent', amount_cents: 1_000, tx });
+    expect(rowOf('ledger_entries')).toMatchObject({ id: 'led_1', mode: 'live', tx });
+    expect(rowOf('strategies')).toMatchObject({ venue: 'usdc-yield' });
+    expect(pg.requests.find((r) => r.table === 'wallets')?.query.get('on_conflict')).toBe('user_id');
+  });
+
+  test('the deposit watcher’s cursor is kept per chain', async () => {
+    const pg = postgrest({ chain_cursors: [{ block: '12345' }] });
+    const store = new SupabaseStore('https://db.example', 'service-role', quiet, pg.fetch);
+    expect(await store.getChainCursor('base')).toBe(12_345);
+    await store.setChainCursor('base', 12_400);
+    expect(pg.requests.at(-1)).toMatchObject({ method: 'POST', table: 'chain_cursors', body: { chain: 'base', block: 12_400 } });
   });
 
   test('a recurring job is claimed through the database, so instances agree', async () => {

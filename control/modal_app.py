@@ -15,8 +15,22 @@ Configuration is the Modal Secret `awa`, the same variables `control/.env.exampl
 must name the Supabase project and its secret key, and the site's origin for CORS and Stripe's
 return URLs; the server refuses to start in production without Supabase, so a missing key fails the
 deploy's health check instead of serving one shared workspace. `ANTHROPIC_API_KEY` turns on the
-Claude Agent SDK runtime, and the Stripe keys turn on billing; without them the agent is scripted
-and checkout answers 501.
+Claude Agent SDK runtime, and the Stripe keys turn on subscription billing; without them the agent
+is scripted and checkout answers 501.
+
+Real money (USDC on Base) is the same Secret's business:
+
+- `CDP_API_KEY_ID`, `CDP_API_KEY_SECRET`, `CDP_WALLET_SECRET`: Coinbase Developer Platform Server
+  Wallets, the custody of every agent's own account. Without all three, real money is off.
+- `AWA_CHAIN`: `base-sepolia` unless set to `base`; `BASE_RPC_URL`, the Base JSON-RPC endpoint the
+  chain is read through (the public one, rate-limited, without it); `CDP_PAYMASTER_URL`, the
+  paymaster that pays gas on mainnet.
+- `AWA_USDC_VAULT`: the ERC-4626 USDC vault of the savings venue; `AWA_REVENUE_ADDRESS`: where plan
+  payments from the balance go.
+- `NOWPAYMENTS_API_KEY`, `NOWPAYMENTS_IPN_SECRET`: deposits in other coins, on mainnet, with
+  notifications at `<AWA_API_URL>/v1/crypto/webhook`.
+
+The agent's child process receives none of these.
 """
 
 from pathlib import Path

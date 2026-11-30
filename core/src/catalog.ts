@@ -14,7 +14,7 @@
  * @module
  */
 import raw from '../../catalog.json' with { type: 'json' };
-import type { Connector, ConnectorCategory, Plan, PlanId } from './types.ts';
+import type { ChainId, Connector, ConnectorCategory, DepositAsset, Plan, PlanId, Venue } from './types.ts';
 
 /** The catalog, typed. */
 export const CATALOG = raw as unknown as {
@@ -26,6 +26,12 @@ export const CATALOG = raw as unknown as {
   colors: Record<'midnight' | 'violet' | 'sunset' | 'amber' | 'dawn' | 'mist', string>;
   plans: Plan[];
   connectors: (Omit<Connector, 'status' | 'connectedAt'> & { category: ConnectorCategory })[];
+  /** What real money settles as: USDC on Base, and the smallest deposit taken. */
+  settlement: { asset: 'USDC'; chain: ChainId; minimumDepositCents: number };
+  /** Coins a user may fund their agent with; `direct` ones can also be sent straight to the wallet. */
+  depositAssets: { id: DepositAsset; name: string; direct: boolean }[];
+  /** Where the agent can put real capital, run by the platform for every user. */
+  venues: Venue[];
 };
 
 /**
@@ -55,4 +61,14 @@ export function priceLookupKey(id: PlanId): string {
  */
 export function defaultConnectors(): Connector[] {
   return CATALOG.connectors.map((c) => ({ ...c, status: 'available' as const }));
+}
+
+/**
+ * Finds a venue.
+ *
+ * @param id The venue's id.
+ * @returns The venue, or `undefined` for an id the catalog does not list.
+ */
+export function venueById(id: string): Venue | undefined {
+  return CATALOG.venues.find((v) => v.id === id);
 }

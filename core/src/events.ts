@@ -20,6 +20,9 @@ import type {
   AgentState,
   Connector,
   Decision,
+  Deposit,
+  Wallet,
+  Withdrawal,
   LedgerEntry,
   LibraryItem,
   Message,
@@ -50,6 +53,9 @@ export type AwaEventBody =
   | { type: 'connector.updated'; connector: Connector }
   | { type: 'policy.updated'; policy: RiskPolicy }
   | { type: 'subscription.updated'; subscription: Subscription }
+  | { type: 'wallet.updated'; wallet: Wallet }
+  | { type: 'deposit.updated'; deposit: Deposit }
+  | { type: 'withdrawal.updated'; withdrawal: Withdrawal }
   | { type: 'run.started'; runId: string; reason: string }
   | { type: 'run.finished'; runId: string; costCents: number; summary: string }
   | { type: 'error'; message: string };
@@ -142,6 +148,12 @@ export function applyEvent(s: WorkspaceSnapshot, e: AwaEventBody): WorkspaceSnap
       return { ...s, connectors: upsert(s.connectors, e.connector) };
     case 'policy.updated':
       return { ...s, policy: e.policy };
+    case 'wallet.updated':
+      return { ...s, wallet: e.wallet };
+    case 'deposit.updated':
+      return { ...s, deposits: upsert(s.deposits ?? [], e.deposit, true) };
+    case 'withdrawal.updated':
+      return { ...s, withdrawals: upsert(s.withdrawals ?? [], e.withdrawal, true) };
     case 'subscription.updated':
       return {
         ...s,

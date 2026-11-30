@@ -17,7 +17,7 @@ import { GithubMark } from '../components/Brand.tsx';
 import { CtaLink } from '../components/Button.tsx';
 import { CONTRIBUTING_URL, GITHUB_URL, LICENSE_URL } from '../links.ts';
 
-const STACK = ['TypeScript', 'React', 'Vite', 'Tailwind', 'Fastify', 'Claude Agent SDK', 'Supabase', 'Stripe'];
+const STACK = ['TypeScript', 'React', 'Vite', 'Tailwind', 'Fastify', 'Claude Agent SDK', 'Supabase', 'USDC on Base'];
 
 /**
  * Renders the open-source section.

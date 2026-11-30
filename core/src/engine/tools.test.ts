@@ -99,3 +99,52 @@ test('request_approval needs kind, title, and rationale for a new decision', asy
   const { results } = await calls([['request_approval', { title: 'Something' }]]);
   expect(results[0].isError).toBe(true);
 });
+
+test('list_venues names every venue, what it does, and which the policy blocks', async () => {
+  const { engine } = await calls([['get_policy', {}]]);
+  await engine.updatePolicy('u', { blockedCategories: ['markets'] });
+  const { results } = await calls([['list_venues', {}]], engine);
+  expect(results[0].text).toContain('Digital-dollar savings [usdc-yield]');
+  expect(results[0].text).toMatch(/Prediction markets \[prediction\].*coming soon/);
+  expect(results[0].text).toMatch(/Ether \[swap-eth\].*blocked by the user’s policy/);
+  expect(results[0].text).toContain('no tool reaches them');
+  expect(results[0].summary).toBe('1 of 4 venues usable');
+});
+
+const savings = { name: 'Savings test', category: 'services', hypothesis: 'Earns interest.', expectedReturnCents: 300, maxLossCents: 60, probabilityOfSuccess: 0.97 };
+
+test('a venue named on registration is checked against the catalog and sets the category', async () => {
+  const { engine, results } = await calls([
+    ['register_opportunity', { ...savings, venue: 'usdc-yield' }],
+    ['register_opportunity', { ...savings, name: 'Soon test', venue: 'prediction' }],
+    ['register_opportunity', { ...savings, name: 'Unknown test', venue: 'moon-dex' }],
+  ]);
+  expect(results[0].isError).toBeUndefined();
+  expect(engine.snapshot('u').strategies[0]).toMatchObject({ venue: 'usdc-yield', category: 'yield' });
+  expect(results[1]).toMatchObject({ isError: true, text: expect.stringMatching(/not live yet/) });
+  expect(results[2]).toMatchObject({ isError: true, text: expect.stringMatching(/not a venue/) });
+  await engine.updatePolicy('u', { blockedCategories: ['yield'] });
+  const blocked = await calls([['register_opportunity', { ...savings, name: 'Blocked test', venue: 'usdc-yield' }]], engine);
+  expect(blocked.results[0]).toMatchObject({ isError: true, text: expect.stringMatching(/blocks/) });
+});
+
+test('propose_allocation gives a strategy its venue once, and refuses a second one', async () => {
+  const { engine } = await calls([['register_opportunity', { ...savings, category: 'markets', name: 'Swing test' }]]);
+  const id = engine.snapshot('u').strategies[0].id;
+  const first = await calls([['propose_allocation', { strategyId: id, amountCents: 1_000, rationale: 'Small test entry.', venue: 'swap-eth' }]], engine);
+  expect(first.results[0].summary).toBe('approved and executed');
+  expect(engine.snapshot('u').strategies[0]).toMatchObject({ venue: 'swap-eth', status: 'active' });
+  const second = await calls([['propose_allocation', { strategyId: id, amountCents: 1_000, rationale: 'Small test entry.', venue: 'swap-btc' }]], engine);
+  expect(second.results[0]).toMatchObject({ isError: true, text: expect.stringMatching(/one venue/) });
+});
+
+test('a live treasury is offered only venue opportunities', async () => {
+  const { engine } = await calls([['get_policy', {}]]);
+  await engine.deposit('u', 100_000, 'live_1', { live: true });
+  const { results } = await calls([['discover_opportunities', { count: 6 }]], engine);
+  const found = results[0].data;
+  const keys = typeof found === 'object' && found !== null && 'candidates' in found && Array.isArray(found.candidates) ? found.candidates.length : 0;
+  expect(keys).toBe(3);
+  expect(results[0].text).toContain('venue usdc-yield');
+  expect(results[0].text).not.toContain('Notion');
+});

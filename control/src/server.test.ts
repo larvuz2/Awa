@@ -44,11 +44,14 @@ function decisionOf(res: { body: string }): Decision {
 }
 
 describe('the API', () => {
-  test('the health check reports the runtime, store, and billing it runs with', async () => {
+  test('the health check reports the runtime, store, billing, custody, deposits, and chain it runs with', async () => {
     plane = await testPlane();
     const res = await plane.app.inject({ method: 'GET', url: ROUTES.health });
     expect(res.statusCode).toBe(200);
-    expect(json(res)).toEqual({ ok: true, mode: { runtime: 'scripted', store: 'memory', billing: 'disabled' } });
+    expect(json(res)).toEqual({
+      ok: true,
+      mode: { runtime: 'scripted', store: 'memory', billing: 'disabled', custody: 'disabled', deposits: 'disabled', chain: 'base-sepolia' },
+    });
   });
 
   test('a new user gets a paper workspace with the grant', async () => {
@@ -288,11 +291,10 @@ describe('billing routes', () => {
     expect(isRecord(body) && Array.isArray(body.plans) && body.plans.length).toBe(3);
   });
 
-  test('checkout, deposit, portal, and the webhook answer 501 without Stripe', async () => {
+  test('checkout, portal, and the webhook answer 501 without Stripe', async () => {
     plane = await testPlane();
     for (const [url, payload] of [
       [ROUTES.checkout, { planId: 'pro' }],
-      [ROUTES.deposit, { amountCents: 5_000 }],
       [ROUTES.portal, {}],
     ] as const) {
       const res = await plane.app.inject({ method: 'POST', url, payload });
@@ -321,16 +323,27 @@ describe('billing routes', () => {
     expect(plane.engine.snapshot('local').treasury.totalCents).toBe(before);
   });
 
-  test('a deposit below the minimum is refused before Stripe is called', async () => {
-    plane = await testPlane({ env: { STRIPE_SECRET_KEY: 'sk_test_x' }, stripe: new Stripe('sk_test_x') });
-    const res = await plane.app.inject({ method: 'POST', url: ROUTES.deposit, payload: { amountCents: 500 } });
-    expect(res.statusCode).toBe(400);
-  });
-
-  test('a deposit on a plan without live capital is refused', async () => {
+  test('Stripe takes no deposits: the old deposit route does not exist', async () => {
     plane = await testPlane({ env: { STRIPE_SECRET_KEY: 'sk_test_x' }, stripe: new Stripe('sk_test_x') });
     const res = await plane.app.inject({ method: 'POST', url: ROUTES.deposit, payload: { amountCents: 5_000 } });
-    expect(res.statusCode).toBe(403);
+    expect(res.statusCode).toBe(404);
+  });
+
+  test('the wallet, deposits, and withdrawals answer 501 without custody', async () => {
+    plane = await testPlane();
+    const wallet = await plane.app.inject({ method: 'GET', url: ROUTES.wallet });
+    expect(wallet.statusCode).toBe(501);
+    expect(json(wallet)).toEqual({ error: expect.stringContaining('CDP_API_KEY_ID') });
+    const deposit = await plane.app.inject({ method: 'POST', url: ROUTES.deposits, payload: { asset: 'USDC', method: 'direct' } });
+    expect(deposit.statusCode).toBe(501);
+    const withdrawal = await plane.app.inject({
+      method: 'POST',
+      url: ROUTES.withdrawals,
+      payload: { amountCents: 1_000, address: '0x9F663335Cd6Ad02a37B633602E98866CF944124d', chain: 'base-sepolia' },
+    });
+    expect(withdrawal.statusCode).toBe(501);
+    const hook = await plane.app.inject({ method: 'POST', url: ROUTES.cryptoWebhook, payload: '{}', headers: { 'content-type': 'application/json' } });
+    expect(hook.statusCode).toBe(501);
   });
 });
 
