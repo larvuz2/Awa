@@ -16,11 +16,11 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@anthropic-ai/claude-agent-sdk": "^0.3.332",
+    "@anthropic-ai/claude-agent-sdk": "^0.3.334",
     "@awa/core": "*",
     "@coinbase/cdp-sdk": "^1.62.0",
     "@fastify/cors": "^11.4.3",
-    "@supabase/supabase-js": "^2.119.2",
+    "@supabase/supabase-js": "^2.120.0",
     "fastify": "^5.12.8",
     "pino": "^10.4.0",
     "stripe": "^23.2.0",
@@ -31,7 +31,7 @@
     "@types/node": "^22.20.7",
     "esbuild": "^0.28.2",
     "tsx": "^4.23.15",
-    "typescript": "^5.9.3",
-    "vitest": "^4.1.12"
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2"
   }
 }
